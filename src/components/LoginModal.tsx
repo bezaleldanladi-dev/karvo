@@ -15,10 +15,55 @@ import {
 import { useMarketplace, type AuthScreenMode } from '../context/MarketplaceContext';
 import { KarvoLogo } from './KarvoLogo';
 import type { DealerKycProfile } from '../types/marketplace';
+import camryImg from '../assets/images/car_toyota_camry_1796832337309.jpg';
+import mercedesImg from '../assets/images/car_mercedes_c300_1796832336900.jpg';
+import lexusImg from '../assets/images/car_lexus_rx350_1796832336408.jpg';
+import bmwImg from '../assets/images/car_bmw_x5_1796832337576.jpg';
+import pradoImg from '../assets/images/car_toyota_prado_1796832336931.jpg';
+import rangerImg from '../assets/images/car_ford_ranger_1796832337695.jpg';
 
 interface LoginModalProps {
   asRoutePage?: boolean;
 }
+
+const DEFAULT_SHOWCASE_SLIDES = [
+  {
+    id: 'showcase-camry',
+    title: 'Camry XSE · 2023',
+    make: 'Toyota',
+    imageUrl: camryImg,
+  },
+  {
+    id: 'showcase-mercedes',
+    title: 'C300 AMG Line · 2022',
+    make: 'Mercedes-Benz',
+    imageUrl: mercedesImg,
+  },
+  {
+    id: 'showcase-lexus',
+    title: 'RX 350 F-Sport · 2022',
+    make: 'Lexus',
+    imageUrl: lexusImg,
+  },
+  {
+    id: 'showcase-bmw',
+    title: 'X5 xDrive40i · 2023',
+    make: 'BMW',
+    imageUrl: bmwImg,
+  },
+  {
+    id: 'showcase-prado',
+    title: 'Land Cruiser Prado · 2023',
+    make: 'Toyota',
+    imageUrl: pradoImg,
+  },
+  {
+    id: 'showcase-ranger',
+    title: 'Ranger Wildtrak · 2022',
+    make: 'Ford',
+    imageUrl: rangerImg,
+  },
+];
 
 const NIGERIAN_STATES = [
   'Lagos',
@@ -136,6 +181,9 @@ export function LoginModal({ asRoutePage = false }: LoginModalProps) {
     const withPhotos = listings.filter((item) =>
       item.media.some((m) => m.type === 'photo' && Boolean(m.url))
     );
+    if (withPhotos.length === 0) {
+      return DEFAULT_SHOWCASE_SLIDES;
+    }
     const camryFirst = [...withPhotos].sort((a, b) => {
       if (a.model === 'Camry' && b.model !== 'Camry') return -1;
       if (b.model === 'Camry' && a.model !== 'Camry') return 1;
@@ -145,7 +193,7 @@ export function LoginModal({ asRoutePage = false }: LoginModalProps) {
       id: car.id,
       title: `${car.model} ${car.year}`,
       make: car.make,
-      imageUrl: car.media.find((m) => m.type === 'photo')?.url ?? '',
+      imageUrl: car.media.find((m) => m.type === 'photo')?.url ?? camryImg,
     }));
   }, [listings]);
 
@@ -1398,18 +1446,56 @@ export function LoginModal({ asRoutePage = false }: LoginModalProps) {
             )}
           </div>
 
+          {/* Compact Vehicle Showcase on Mobile / Tablet */}
+          {activeSlide?.imageUrl && (
+            <div className="lg:hidden mt-6 relative h-44 rounded-2xl overflow-hidden bg-slate-950">
+              <img
+                src={activeSlide.imageUrl}
+                alt={`${activeSlide.title} ${activeSlide.make}`}
+                className="absolute inset-0 w-full h-full object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent pointer-events-none" />
+              <div className="absolute bottom-3.5 left-4 z-10">
+                <p className="text-sm font-semibold text-white tracking-tight">
+                  {activeSlide.title}
+                </p>
+                <p className="text-xs text-white/80">{activeSlide.make}</p>
+              </div>
+              {showcaseSlides.length > 1 && (
+                <div className="absolute bottom-3.5 right-3.5 z-10 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handlePrevSlide}
+                    aria-label="Previous vehicle"
+                    className="w-8 h-8 rounded-full border border-white/60 bg-black/30 hover:bg-black/50 text-white flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleNextSlide}
+                    aria-label="Next vehicle"
+                    className="w-8 h-8 rounded-full border border-white/60 bg-black/30 hover:bg-black/50 text-white flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="h-2" aria-hidden="true" />
         </div>
 
         {/* Right Column: Full-Bleed Vehicle Showcase */}
-        <div className="relative hidden lg:block bg-slate-950 min-h-screen overflow-hidden">
+        <div className="relative hidden lg:block bg-slate-950 lg:sticky lg:top-0 lg:h-screen overflow-hidden">
           {activeSlide?.imageUrl ? (
             <>
               <img
                 src={activeSlide.imageUrl}
                 alt={`${activeSlide.title} ${activeSlide.make}`}
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
+                className="absolute inset-0 w-full h-full object-cover"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent pointer-events-none" />
               <div className="absolute bottom-8 left-8 z-10">
