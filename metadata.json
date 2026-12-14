@@ -1,0 +1,6 @@
+{
+  "name": "Karvo Automobile",
+  "description": "Verified car buy-and-sell marketplace connecting buyers and verified dealers with direct in-app chat, condition reports, and seller tools.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

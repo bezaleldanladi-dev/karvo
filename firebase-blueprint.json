@@ -1,0 +1,377 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Registered KARVO account with server-enforced role and suspension status.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "role": { "type": "string", "enum": ["BUYER", "DEALER", "AGENT", "ADMIN", "SUPER_ADMIN"] },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "verified": { "type": "boolean" },
+        "dealerId": { "type": "string", "maxLength": 128 },
+        "preferredBudget": { "type": "string", "maxLength": 60 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "role", "status", "verified", "createdAt", "updatedAt"]
+    },
+    "AdminRoleAssignment": {
+      "title": "AdminRoleAssignment",
+      "description": "Authoritative RBAC assignment for ordinary Admins and Support Agents, managed exclusively by SUPER_ADMIN.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "name": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "AGENT"] },
+        "permissions": { "type": "array" },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "assignedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "name", "role", "permissions", "status", "assignedByUid", "createdAt", "updatedAt"]
+    },
+    "PublicSuperAdminBadge": {
+      "title": "PublicSuperAdminBadge",
+      "description": "Public non-PII verification record used to display the golden verified badge for each Super Admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "badge": { "type": "string", "enum": ["GOLDEN_SUPER_ADMIN"] },
+        "active": { "type": "boolean" },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "badge", "active", "grantedAt"]
+    },
+    "DealerStore": {
+      "title": "DealerStore",
+      "description": "Public dealer profile displayed in the marketplace.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "location": { "type": "string", "maxLength": 240 },
+        "city": { "type": "string", "maxLength": 80 },
+        "verified": { "type": "boolean" },
+        "cacNumber": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["PENDING", "UNDER_REVIEW", "VERIFIED", "REJECTED", "SUSPENDED"] },
+        "rating": { "type": "number" },
+        "reviewCount": { "type": "number" },
+        "closedSales": { "type": "number" },
+        "avgResponseMinutes": { "type": "number" },
+        "rank": { "type": "number" },
+        "memberSince": { "type": "string", "maxLength": 20 },
+        "planTier": { "type": "string", "enum": ["Verified Dealer", "Pro Showroom"] },
+        "bio": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "location", "city", "verified", "status"]
+    },
+    "DealerVerification": {
+      "title": "DealerVerification",
+      "description": "Private dealer KYC application and verification records accessible only to SUPER_ADMIN and the submitting dealer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dealerId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "dealershipName": { "type": "string", "maxLength": 140 },
+        "directorName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "cacType": { "type": "string", "enum": ["RC", "BN"] },
+        "cacNumber": { "type": "string", "maxLength": 40 },
+        "nin": { "type": "string", "maxLength": 20 },
+        "govIdType": { "type": "string", "maxLength": 60 },
+        "govIdNumber": { "type": "string", "maxLength": 60 },
+        "tin": { "type": "string", "maxLength": 40 },
+        "scumlNumber": { "type": "string", "maxLength": 40 },
+        "state": { "type": "string", "maxLength": 60 },
+        "city": { "type": "string", "maxLength": 80 },
+        "showroomAddress": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["PENDING", "UNDER_REVIEW", "VERIFIED", "REJECTED", "SUSPENDED"] },
+        "reviewerNotes": { "type": "string", "maxLength": 1000 },
+        "requestedAdditionalDocs": { "type": "string", "maxLength": 500 },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "dealerId", "ownerUid", "dealershipName", "directorName", "email", "phone", "cacType", "cacNumber", "nin", "status", "submittedAt", "updatedAt"]
+    },
+    "PrivateKycDocument": {
+      "title": "PrivateKycDocument",
+      "description": "Protected document metadata/payload stored in private subcollection accessible only to SUPER_ADMIN and owning dealer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "docCategory": { "type": "string", "enum": ["CAC_CERTIFICATE", "DIRECTOR_GOV_ID", "SHOWROOM_UTILITY", "ADDITIONAL_KYC"] },
+        "fileName": { "type": "string", "maxLength": 180 },
+        "mimeType": { "type": "string", "maxLength": 80 },
+        "storageRef": { "type": "string", "maxLength": 400 },
+        "previewData": { "type": "string", "maxLength": 250000 },
+        "uploadedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "docCategory", "fileName", "mimeType", "uploadedAt"]
+    },
+    "VehicleListing": {
+      "title": "VehicleListing",
+      "description": "Dealer vehicle listing subject to Super Admin moderation workflow.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "dealerId": { "type": "string", "maxLength": 128 },
+        "make": { "type": "string", "maxLength": 80 },
+        "model": { "type": "string", "maxLength": 80 },
+        "trim": { "type": "string", "maxLength": 80 },
+        "year": { "type": "number" },
+        "priceNgn": { "type": "number" },
+        "mileageKm": { "type": "number" },
+        "bodyType": { "type": "string", "maxLength": 40 },
+        "moderationStatus": { "type": "string", "enum": ["PENDING_REVIEW", "APPROVED", "REJECTED", "NEEDS_CORRECTION", "SUSPENDED"] },
+        "moderationReason": { "type": "string", "maxLength": 600 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "dealerId", "make", "model", "year", "priceNgn", "moderationStatus"]
+    },
+    "BuyerUpload": {
+      "title": "BuyerUpload",
+      "description": "Buyer-submitted images or documents requiring moderation against policy/copyright violations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uploaderUid": { "type": "string", "maxLength": 128 },
+        "uploaderName": { "type": "string", "maxLength": 120 },
+        "source": { "type": "string", "enum": ["community_post", "chat_attachment", "profile_photo", "dispute_evidence"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "fileName": { "type": "string", "maxLength": 180 },
+        "fileType": { "type": "string", "maxLength": 80 },
+        "fileUrl": { "type": "string", "maxLength": 250000 },
+        "moderationStatus": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "FLAGGED", "REMOVED"] },
+        "moderationReason": { "type": "string", "maxLength": 600 },
+        "moderatedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uploaderUid", "uploaderName", "source", "title", "fileName", "moderationStatus", "createdAt", "updatedAt"]
+    },
+    "ChatConversation": {
+      "title": "ChatConversation",
+      "description": "Buyer-dealer conversation with silent Super Admin oversight and KARVO support agent handover.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "maxLength": 128 },
+        "dealerId": { "type": "string", "maxLength": 128 },
+        "dealerUid": { "type": "string", "maxLength": 128 },
+        "buyerUid": { "type": "string", "maxLength": 128 },
+        "buyerName": { "type": "string", "maxLength": 120 },
+        "dealerUnavailable": { "type": "boolean" },
+        "supportStatus": { "type": "string", "enum": ["none", "open", "assigned", "escalated", "resolved"] },
+        "assignedAgentUid": { "type": "string", "maxLength": 128 },
+        "assignedAgentName": { "type": "string", "maxLength": 120 },
+        "takenOverBySuperAdmin": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "listingId", "dealerId", "buyerUid", "buyerName", "dealerUnavailable", "supportStatus", "updatedAt"]
+    },
+    "ChatMessageItem": {
+      "title": "ChatMessageItem",
+      "description": "Message in a buyer-dealer or KARVO Support conversation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "senderRole": { "type": "string", "enum": ["buyer", "dealer", "support_agent", "super_admin_support"] },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "isKarvoSupport": { "type": "boolean" },
+        "text": { "type": "string", "maxLength": 2000 },
+        "attachedListingId": { "type": "string", "maxLength": 128 },
+        "offerAmountNgn": { "type": "number" },
+        "offerStatus": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderRole", "senderUid", "senderName", "isKarvoSupport", "text", "timestamp"]
+    },
+    "VehicleOffer": {
+      "title": "VehicleOffer",
+      "description": "Tracked vehicle price offer; acceptance never auto-completes sale or payment.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "threadId": { "type": "string", "maxLength": 128 },
+        "listingId": { "type": "string", "maxLength": 128 },
+        "vehicleTitle": { "type": "string", "maxLength": 160 },
+        "buyerUid": { "type": "string", "maxLength": 128 },
+        "buyerName": { "type": "string", "maxLength": 120 },
+        "dealerId": { "type": "string", "maxLength": 128 },
+        "dealerUid": { "type": "string", "maxLength": 128 },
+        "dealerName": { "type": "string", "maxLength": 120 },
+        "offerAmountNgn": { "type": "number" },
+        "askingPriceNgn": { "type": "number" },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "REJECTED"] },
+        "settlementState": { "type": "string", "enum": ["negotiation_only"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "acceptedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "threadId", "listingId", "vehicleTitle", "buyerUid", "buyerName", "dealerId", "dealerName", "offerAmountNgn", "askingPriceNgn", "status", "settlementState", "createdAt"]
+    },
+    "AdminNotification": {
+      "title": "AdminNotification",
+      "description": "Real-time administrative alerts for accepted offers, KYC submissions, moderation queues, and escalations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["OFFER_ACCEPTED", "DEALER_KYC_SUBMITTED", "LISTING_PENDING_REVIEW", "BUYER_UPLOAD_FLAGGED", "SUPPORT_ESCALATION", "LISTING_REPORT"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 600 },
+        "relatedId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "title", "message", "read", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only immutable audit trail of all Super Admin and staff actions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 180 },
+        "actorRole": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "AGENT"] },
+        "action": { "type": "string", "maxLength": 100 },
+        "targetType": { "type": "string", "maxLength": 60 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorEmail", "actorRole", "action", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global marketplace governance settings controlled exclusively by SUPER_ADMIN.",
+      "type": "object",
+      "properties": {
+        "requireListingApproval": { "type": "boolean" },
+        "requireBuyerUploadModeration": { "type": "boolean" },
+        "autoEscalateUnavailableDealerMinutes": { "type": "number" },
+        "vehicleCategories": { "type": "array" },
+        "supportGreeting": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["requireListingApproval", "requireBuyerUploadModeration", "autoEscalateUnavailableDealerMinutes", "vehicleCategories", "updatedAt", "updatedByUid"]
+    },
+    "CommunityPost": {
+      "title": "CommunityPost",
+      "description": "Automotive community feed post; only verified dealers may attach a vehicle listing for sale.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "authorRole": { "type": "string", "enum": ["Verified Dealer", "Buyer", "Super Admin"] },
+        "dealerId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 60 },
+        "title": { "type": "string", "maxLength": 200 },
+        "body": { "type": "string", "maxLength": 2500 },
+        "imageUrl": { "type": "string", "maxLength": 250000 },
+        "attachedListingId": { "type": "string", "maxLength": 128 },
+        "likes": { "type": "number" },
+        "comments": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorUid", "authorName", "authorRole", "category", "title", "body", "likes", "comments", "createdAt", "updatedAt"]
+    },
+    "ListingReport": {
+      "title": "ListingReport",
+      "description": "User-submitted report on a listing or seller for administrative review.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingId": { "type": "string", "maxLength": 128 },
+        "reporterUid": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "maxLength": 160 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["OPEN", "REVIEWED", "RESOLVED", "DISMISSED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "listingId", "reporterUid", "reason", "details", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User accounts and non-privileged preferences."
+    },
+    "/admin_roles/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRoleAssignment" },
+      "description": "Authoritative RBAC permissions for SUPER_ADMIN, ADMIN, and AGENT accounts."
+    },
+    "/super_admin_badges/{uid}": {
+      "schema": { "$ref": "#/entities/PublicSuperAdminBadge" },
+      "description": "Public non-PII golden verified badges for Super Admin accounts."
+    },
+    "/dealers/{dealerId}": {
+      "schema": { "$ref": "#/entities/DealerStore" },
+      "description": "Public dealer showroom profiles."
+    },
+    "/dealer_verifications/{appId}": {
+      "schema": { "$ref": "#/entities/DealerVerification" },
+      "description": "Private dealer KYC verification applications."
+    },
+    "/dealer_verifications/{appId}/private_documents/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateKycDocument" },
+      "description": "Private dealer identification & business documents."
+    },
+    "/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/VehicleListing" },
+      "description": "Dealer-uploaded vehicles with moderation workflow."
+    },
+    "/buyer_uploads/{uploadId}": {
+      "schema": { "$ref": "#/entities/BuyerUpload" },
+      "description": "Buyer-submitted uploads awaiting or post moderation."
+    },
+    "/chats/{threadId}": {
+      "schema": { "$ref": "#/entities/ChatConversation" },
+      "description": "Buyer-dealer chat threads with support escalation metadata."
+    },
+    "/chats/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessageItem" },
+      "description": "Messages within a conversation thread."
+    },
+    "/offers/{offerId}": {
+      "schema": { "$ref": "#/entities/VehicleOffer" },
+      "description": "Central vehicle offers and negotiation status."
+    },
+    "/admin_notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/AdminNotification" },
+      "description": "Super Admin system notifications."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable administrative audit logs."
+    },
+    "/platform_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Marketplace approval & category configuration."
+    },
+    "/community_posts/{postId}": {
+      "schema": { "$ref": "#/entities/CommunityPost" },
+      "description": "Community feed posts and replies."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ListingReport" },
+      "description": "Listing and account reports for admin review."
+    }
+  }
+}

@@ -1,0 +1,876 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL PRIMITIVE HELPERS ---
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Root Company Owner — unrevocable Super Admin authority
+    function isRootSuperAdmin() {
+      return isVerifiedEmail() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'bezaleldnld@gmail.com';
+    }
+
+    function hasActiveRoleDoc() {
+      return isVerifiedEmail() &&
+        exists(/databases/$(database)/documents/admin_roles/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admin_roles/$(request.auth.uid)).data.status == 'active';
+    }
+
+    // Super Admin can be the Root Company Owner OR a user explicitly promoted in /admin_roles by a Super Admin
+    function isSuperAdmin() {
+      return isRootSuperAdmin() || (
+        hasActiveRoleDoc() &&
+        get(/databases/$(database)/documents/admin_roles/$(request.auth.uid)).data.role == 'SUPER_ADMIN'
+      );
+    }
+
+    function isAdmin() {
+      return isSuperAdmin() || (
+        hasActiveRoleDoc() &&
+        get(/databases/$(database)/documents/admin_roles/$(request.auth.uid)).data.role == 'ADMIN'
+      );
+    }
+
+    function isAgent() {
+      return isAdmin() || (
+        hasActiveRoleDoc() &&
+        get(/databases/$(database)/documents/admin_roles/$(request.auth.uid)).data.role == 'AGENT'
+      );
+    }
+
+    function hasAdminPerm(perm) {
+      return isSuperAdmin() || (
+        isAdmin() &&
+        perm in get(/databases/$(database)/documents/admin_roles/$(request.auth.uid)).data.permissions
+      );
+    }
+
+    function isNotSuspended() {
+      return isSuperAdmin() || (
+        isSignedIn() && (
+          !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
+        )
+      );
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'status', 'verified', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'name', 'firstName', 'lastName', 'email', 'role', 'status', 'verified',
+          'dealerId', 'preferredLocations', 'preferredBudget', 'favouriteBrands',
+          'avatarUrl', 'twoFactorEnabled', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 180 &&
+        data.role in ['BUYER', 'DEALER', 'AGENT', 'ADMIN', 'SUPER_ADMIN'] &&
+        data.status in ['active', 'suspended'] &&
+        data.verified is bool &&
+        (!('dealerId' in data) || (data.dealerId is string && data.dealerId.size() <= 128)) &&
+        (!('preferredLocations' in data) || (data.preferredLocations is list && data.preferredLocations.size() <= 10)) &&
+        (!('preferredBudget' in data) || (data.preferredBudget is string && data.preferredBudget.size() <= 60)) &&
+        (!('favouriteBrands' in data) || (data.favouriteBrands is list && data.favouriteBrands.size() <= 12)) &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRole(data) {
+      return data.keys().hasAll(['uid', 'email', 'name', 'role', 'permissions', 'status', 'assignedByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'name', 'role', 'permissions', 'status', 'assignedByUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 180 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.role in ['SUPER_ADMIN', 'ADMIN', 'AGENT'] &&
+        data.permissions is list && data.permissions.size() <= 15 &&
+        (data.permissions.size() == 0 || data.permissions[0] is string) &&
+        data.status in ['active', 'revoked'] &&
+        isValidId(data.assignedByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSuperAdminBadge(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'badge', 'active', 'grantedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'badge', 'active', 'grantedAt']) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.badge == 'GOLDEN_SUPER_ADMIN' &&
+        data.active is bool &&
+        data.grantedAt is timestamp;
+    }
+
+    function isValidDealer(data) {
+      return data.keys().hasAll(['id', 'name', 'location', 'city', 'verified', 'cacNumber', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'name', 'location', 'city', 'verified', 'cacNumber', 'status',
+          'rating', 'reviewCount', 'closedSales', 'avgResponseMinutes', 'rank',
+          'memberSince', 'planTier', 'phoneVerified', 'idVerified', 'businessProofVerified',
+          'bio', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        (!('ownerUid' in data) || isValidId(data.ownerUid)) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 140 &&
+        data.location is string && data.location.size() >= 2 && data.location.size() <= 240 &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 80 &&
+        data.verified is bool &&
+        data.cacNumber is string && data.cacNumber.size() >= 2 && data.cacNumber.size() <= 40 &&
+        data.status in ['PENDING', 'UNDER_REVIEW', 'VERIFIED', 'REJECTED', 'SUSPENDED'] &&
+        (!('bio' in data) || (data.bio is string && data.bio.size() <= 1000)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDealerVerification(data) {
+      return data.keys().hasAll([
+        'id', 'dealerId', 'ownerUid', 'dealershipName', 'directorName', 'email', 'phone',
+        'cacType', 'cacNumber', 'nin', 'govIdType', 'state', 'city', 'showroomAddress',
+        'status', 'submittedAt', 'updatedAt'
+      ]) &&
+        data.keys().hasOnly([
+          'id', 'dealerId', 'ownerUid', 'dealershipName', 'directorName', 'email', 'phone',
+          'cacType', 'cacNumber', 'nin', 'govIdType', 'govIdNumber', 'tin', 'scumlNumber',
+          'state', 'city', 'showroomAddress', 'cacDocName', 'govIdDocName', 'utilityDocName',
+          'status', 'reviewerNotes', 'requestedAdditionalDocs', 'history', 'submittedAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.dealerId) &&
+        isValidId(data.ownerUid) &&
+        data.dealershipName is string && data.dealershipName.size() >= 2 && data.dealershipName.size() <= 140 &&
+        data.directorName is string && data.directorName.size() >= 2 && data.directorName.size() <= 120 &&
+        data.email is string && data.email.size() <= 180 &&
+        data.phone is string && data.phone.size() <= 40 &&
+        data.cacType in ['RC', 'BN'] &&
+        data.cacNumber is string && data.cacNumber.size() <= 40 &&
+        data.nin is string && data.nin.size() <= 20 &&
+        data.govIdType is string && data.govIdType.size() <= 60 &&
+        data.state is string && data.state.size() <= 60 &&
+        data.city is string && data.city.size() <= 80 &&
+        data.showroomAddress is string && data.showroomAddress.size() <= 240 &&
+        data.status in ['PENDING', 'UNDER_REVIEW', 'VERIFIED', 'REJECTED', 'SUSPENDED'] &&
+        (!('reviewerNotes' in data) || (data.reviewerNotes is string && data.reviewerNotes.size() <= 1000)) &&
+        (!('requestedAdditionalDocs' in data) || (data.requestedAdditionalDocs is string && data.requestedAdditionalDocs.size() <= 500)) &&
+        (!('history' in data) || (data.history is list && data.history.size() <= 30)) &&
+        data.submittedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateDoc(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'docCategory', 'fileName', 'mimeType', 'uploadedAt']) &&
+        data.keys().hasOnly(['id', 'ownerUid', 'docCategory', 'fileName', 'mimeType', 'storageRef', 'previewData', 'uploadedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerUid) &&
+        data.docCategory in ['CAC_CERTIFICATE', 'DIRECTOR_GOV_ID', 'SHOWROOM_UTILITY', 'ADDITIONAL_KYC'] &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
+        data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 80 &&
+        (!('storageRef' in data) || (data.storageRef is string && data.storageRef.size() <= 400)) &&
+        (!('previewData' in data) || (data.previewData is string && data.previewData.size() <= 250000)) &&
+        data.uploadedAt is timestamp;
+    }
+
+    function isValidVehicle(data) {
+      return data.keys().hasAll([
+        'id', 'ownerUid', 'dealerId', 'make', 'model', 'trim', 'year', 'priceNgn',
+        'mileageKm', 'transmission', 'fuelType', 'bodyType', 'city', 'location',
+        'description', 'moderationStatus', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'dealerId', 'make', 'model', 'trim', 'year', 'priceNgn',
+          'negotiable', 'mileageKm', 'transmission', 'fuelType', 'drivetrain', 'engine',
+          'exteriorColor', 'exteriorHex', 'interiorColor', 'bodyType', 'vin', 'location',
+          'city', 'description', 'features', 'media', 'condition', 'featured', 'status',
+          'moderationStatus', 'moderationReason', 'moderatedByUid', 'views', 'inquiries',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerUid) &&
+        isValidId(data.dealerId) &&
+        data.make is string && data.make.size() >= 1 && data.make.size() <= 80 &&
+        data.model is string && data.model.size() >= 1 && data.model.size() <= 80 &&
+        data.trim is string && data.trim.size() <= 80 &&
+        data.year is int && data.year >= 1980 && data.year <= 2030 &&
+        data.priceNgn is number && data.priceNgn > 0 &&
+        data.mileageKm is number && data.mileageKm >= 0 &&
+        data.description is string && data.description.size() <= 2500 &&
+        (!('features' in data) || (data.features is list && data.features.size() <= 30)) &&
+        (!('media' in data) || (data.media is list && data.media.size() <= 20)) &&
+        data.status in ['active', 'sold', 'pending_review'] &&
+        data.moderationStatus in ['PENDING_REVIEW', 'APPROVED', 'REJECTED', 'NEEDS_CORRECTION', 'SUSPENDED'] &&
+        (!('moderationReason' in data) || (data.moderationReason is string && data.moderationReason.size() <= 600)) &&
+        (!('moderatedByUid' in data) || isValidId(data.moderatedByUid)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBuyerUpload(data) {
+      return data.keys().hasAll([
+        'id', 'uploaderUid', 'uploaderName', 'source', 'title', 'fileName', 'fileType',
+        'fileUrl', 'moderationStatus', 'createdAt', 'updatedAt'
+      ]) &&
+        data.keys().hasOnly([
+          'id', 'uploaderUid', 'uploaderName', 'uploaderEmail', 'source', 'relatedId',
+          'title', 'fileName', 'fileType', 'fileUrl', 'moderationStatus',
+          'moderationReason', 'moderatedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.uploaderUid) &&
+        data.uploaderName is string && data.uploaderName.size() >= 1 && data.uploaderName.size() <= 120 &&
+        data.source in ['community_post', 'chat_attachment', 'profile_photo', 'dispute_evidence'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180 &&
+        data.fileType is string && data.fileType.size() <= 80 &&
+        data.fileUrl is string && data.fileUrl.size() <= 250000 &&
+        data.moderationStatus in ['PENDING', 'APPROVED', 'REJECTED', 'FLAGGED', 'REMOVED'] &&
+        (!('moderationReason' in data) || (data.moderationReason is string && data.moderationReason.size() <= 600)) &&
+        (!('moderatedByUid' in data) || isValidId(data.moderatedByUid)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChat(data) {
+      return data.keys().hasAll([
+        'id', 'listingId', 'dealerId', 'buyerUid', 'buyerName',
+        'dealerUnavailable', 'supportStatus', 'createdAt', 'updatedAt'
+      ]) &&
+        data.keys().hasOnly([
+          'id', 'listingId', 'dealerId', 'dealerUid', 'dealerName', 'buyerUid', 'buyerName',
+          'dealerUnavailable', 'supportStatus', 'assignedAgentUid', 'assignedAgentName',
+          'takenOverBySuperAdmin', 'lastMessagePreview', 'unreadCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.listingId) &&
+        isValidId(data.dealerId) &&
+        isValidId(data.buyerUid) &&
+        data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 120 &&
+        data.dealerUnavailable is bool &&
+        data.supportStatus in ['none', 'open', 'assigned', 'escalated', 'resolved'] &&
+        (!('assignedAgentUid' in data) || isValidId(data.assignedAgentUid)) &&
+        (!('assignedAgentName' in data) || (data.assignedAgentName is string && data.assignedAgentName.size() <= 120)) &&
+        (!('takenOverBySuperAdmin' in data) || data.takenOverBySuperAdmin is bool) &&
+        (!('lastMessagePreview' in data) || (data.lastMessagePreview is string && data.lastMessagePreview.size() <= 300)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['id', 'senderRole', 'senderUid', 'senderName', 'isKarvoSupport', 'text', 'timestamp']) &&
+        data.keys().hasOnly([
+          'id', 'senderRole', 'senderUid', 'senderName', 'isKarvoSupport', 'text',
+          'attachedListingId', 'offerAmountNgn', 'offerStatus', 'timestamp'
+        ]) &&
+        isValidId(data.id) &&
+        data.senderRole in ['buyer', 'dealer', 'support_agent', 'super_admin_support'] &&
+        isValidId(data.senderUid) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120 &&
+        data.isKarvoSupport is bool &&
+        data.text is string && data.text.size() <= 2000 &&
+        (!('attachedListingId' in data) || isValidId(data.attachedListingId)) &&
+        (!('offerAmountNgn' in data) || (data.offerAmountNgn is number && data.offerAmountNgn > 0)) &&
+        (!('offerStatus' in data) || data.offerStatus in ['pending', 'accepted', 'declined']) &&
+        data.timestamp is timestamp;
+    }
+
+    function isValidOffer(data) {
+      return data.keys().hasAll([
+        'id', 'threadId', 'listingId', 'vehicleTitle', 'buyerUid', 'buyerName',
+        'dealerId', 'dealerName', 'offerAmountNgn', 'askingPriceNgn',
+        'status', 'settlementState', 'createdAt', 'updatedAt'
+      ]) &&
+        data.keys().hasOnly([
+          'id', 'threadId', 'messageId', 'listingId', 'vehicleTitle', 'buyerUid', 'buyerName',
+          'dealerId', 'dealerUid', 'dealerName', 'offerAmountNgn', 'askingPriceNgn',
+          'status', 'settlementState', 'createdAt', 'updatedAt', 'acceptedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.threadId) &&
+        isValidId(data.listingId) &&
+        data.vehicleTitle is string && data.vehicleTitle.size() >= 1 && data.vehicleTitle.size() <= 160 &&
+        isValidId(data.buyerUid) &&
+        data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 120 &&
+        isValidId(data.dealerId) &&
+        data.dealerName is string && data.dealerName.size() >= 1 && data.dealerName.size() <= 120 &&
+        data.offerAmountNgn is number && data.offerAmountNgn > 0 &&
+        data.askingPriceNgn is number && data.askingPriceNgn > 0 &&
+        data.status in ['PENDING', 'ACCEPTED', 'REJECTED'] &&
+        data.settlementState == 'negotiation_only' &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'type', 'title', 'message', 'read', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'type', 'title', 'message', 'relatedId', 'read', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.type in [
+          'OFFER_ACCEPTED', 'DEALER_KYC_SUBMITTED', 'LISTING_PENDING_REVIEW',
+          'BUYER_UPLOAD_FLAGGED', 'SUPPORT_ESCALATION', 'LISTING_REPORT'
+        ] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 600 &&
+        (!('relatedId' in data) || isValidId(data.relatedId)) &&
+        data.read is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'actorUid', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'summary', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'actorUid', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'summary', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.actorUid) &&
+        data.actorEmail is string && data.actorEmail.size() <= 180 &&
+        data.actorRole in ['SUPER_ADMIN', 'ADMIN', 'AGENT'] &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 100 &&
+        data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 60 &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPlatformSettings(data) {
+      return data.keys().hasAll([
+        'requireListingApproval', 'requireBuyerUploadModeration',
+        'autoEscalateUnavailableDealerMinutes', 'vehicleCategories',
+        'updatedAt', 'updatedByUid'
+      ]) &&
+        data.keys().hasOnly([
+          'requireListingApproval', 'requireBuyerUploadModeration',
+          'autoEscalateUnavailableDealerMinutes', 'vehicleCategories',
+          'supportGreeting', 'updatedAt', 'updatedByUid'
+        ]) &&
+        data.requireListingApproval is bool &&
+        data.requireBuyerUploadModeration is bool &&
+        data.autoEscalateUnavailableDealerMinutes is int &&
+        data.autoEscalateUnavailableDealerMinutes >= 1 &&
+        data.autoEscalateUnavailableDealerMinutes <= 1440 &&
+        data.vehicleCategories is list && data.vehicleCategories.size() > 0 && data.vehicleCategories.size() <= 20 &&
+        data.vehicleCategories[0] is string &&
+        (!('supportGreeting' in data) || (data.supportGreeting is string && data.supportGreeting.size() <= 400)) &&
+        isValidId(data.updatedByUid) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isChatParticipant(threadId) {
+      return isSignedIn() && (
+        get(/databases/$(database)/documents/chats/$(threadId)).data.buyerUid == request.auth.uid ||
+        get(/databases/$(database)/documents/chats/$(threadId)).data.dealerUid == request.auth.uid
+      );
+    }
+
+    // --- CONNECTION TEST DOC ---
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // --- USERS COLLECTION (PII ISOLATED) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+
+      // Users can ONLY register themselves as active, unverified BUYER or DEALER — never ADMIN/AGENT/SUPER_ADMIN
+      allow create: if isValidId(userId) &&
+        isSignedIn() &&
+        isOwner(userId) &&
+        isValidUser(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().role in ['BUYER', 'DEALER'] &&
+        incoming().status == 'active' &&
+        incoming().verified == false &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId) &&
+        isSignedIn() &&
+        isValidUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Self-update: strictly cannot touch status, verified, or escalate to ADMIN/AGENT/SUPER_ADMIN
+          (
+            isOwner(userId) &&
+            (
+              (incoming().role == existing().role && (!('dealerId' in existing()) || incoming().dealerId == existing().dealerId)) ||
+              (existing().role == 'BUYER' && incoming().role == 'DEALER' && 'dealerId' in incoming())
+            ) &&
+            incoming().status == existing().status &&
+            incoming().verified == existing().verified &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'firstName', 'lastName', 'role', 'dealerId', 'preferredLocations',
+              'preferredBudget', 'favouriteBrands', 'avatarUrl', 'twoFactorEnabled', 'updatedAt'
+            ])
+          ) ||
+          // SUPER_ADMIN can manage all accounts and promote/demote other users, while root owner cannot be suspended or demoted
+          (
+            isSuperAdmin() &&
+            (existing().email.lower() != 'bezaleldnld@gmail.com' || (incoming().role == 'SUPER_ADMIN' && incoming().status == 'active'))
+          ) ||
+          // Ordinary ADMIN can suspend/reactivate BUYER or DEALER only; cannot alter ADMIN/AGENT/SUPER_ADMIN
+          (
+            hasAdminPerm('manage_users') &&
+            existing().role in ['BUYER', 'DEALER'] &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+    }
+
+    // --- ADMIN, AGENT & SUPER_ADMIN RBAC ASSIGNMENTS (SUPER_ADMIN EXCLUSIVE) ---
+    match /admin_roles/{targetUid} {
+      allow get: if isValidId(targetUid) && (isOwner(targetUid) || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(targetUid) &&
+        isSuperAdmin() &&
+        isValidAdminRole(incoming()) &&
+        incoming().uid == targetUid &&
+        incoming().assignedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(targetUid) &&
+        isSuperAdmin() &&
+        isValidAdminRole(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().assignedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        (existing().email.lower() != 'bezaleldnld@gmail.com' || isRootSuperAdmin());
+      allow delete: if isValidId(targetUid) &&
+        isSuperAdmin() &&
+        (existing().email.lower() != 'bezaleldnld@gmail.com' || isRootSuperAdmin());
+    }
+
+    // --- PUBLIC GOLDEN VERIFIED BADGES FOR SUPER ADMINS (NO PII) ---
+    match /super_admin_badges/{targetUid} {
+      allow get: if isValidId(targetUid);
+      allow list: if true;
+      allow create: if isValidId(targetUid) &&
+        isSuperAdmin() &&
+        isValidSuperAdminBadge(incoming()) &&
+        incoming().uid == targetUid &&
+        incoming().grantedAt == request.time;
+      allow update: if isValidId(targetUid) &&
+        isSuperAdmin() &&
+        isValidSuperAdminBadge(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().grantedAt == request.time;
+      allow delete: if isValidId(targetUid) && isSuperAdmin();
+    }
+
+    // --- PUBLIC DEALERS ---
+    match /dealers/{dealerId} {
+      allow get: if isValidId(dealerId);
+      allow list: if true;
+      allow create: if isValidId(dealerId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        isValidDealer(incoming()) &&
+        incoming().id == dealerId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (incoming().ownerUid == request.auth.uid && incoming().verified == false && incoming().status == 'PENDING')
+        );
+      allow update: if isValidId(dealerId) &&
+        isSignedIn() &&
+        isValidDealer(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (
+            isSignedIn() &&
+            existing().ownerUid == request.auth.uid &&
+            incoming().verified == existing().verified &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['bio', 'city', 'location', 'updatedAt'])
+          )
+        );
+    }
+
+    // --- PRIVATE DEALER VERIFICATION CENTRE & PROTECTED KYC DOCUMENTS ---
+    match /dealer_verifications/{appId} {
+      // Strictly SUPER_ADMIN or owning applicant — ordinary admins, other dealers, buyers DENIED
+      allow get: if isValidId(appId) && (isSuperAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+      allow list: if isSuperAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+
+      allow create: if isValidId(appId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        isValidDealerVerification(incoming()) &&
+        incoming().id == appId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().status == 'PENDING' &&
+        incoming().submittedAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(appId) &&
+        isSignedIn() &&
+        isValidDealerVerification(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().submittedAt == existing().submittedAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (
+            existing().ownerUid == request.auth.uid &&
+            existing().status in ['PENDING', 'UNDER_REVIEW'] &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['cacDocName', 'govIdDocName', 'utilityDocName', 'updatedAt'])
+          )
+        );
+
+      match /private_documents/{docId} {
+        allow get: if isValidId(appId) && isValidId(docId) && (
+          isSuperAdmin() ||
+          (isSignedIn() && get(/databases/$(database)/documents/dealer_verifications/$(appId)).data.ownerUid == request.auth.uid)
+        );
+        allow list: if isSuperAdmin() || (
+          isSignedIn() &&
+          get(/databases/$(database)/documents/dealer_verifications/$(appId)).data.ownerUid == request.auth.uid
+        );
+        allow create: if isValidId(appId) && isValidId(docId) &&
+          isSignedIn() &&
+          isValidPrivateDoc(incoming()) &&
+          incoming().id == docId &&
+          incoming().ownerUid == request.auth.uid &&
+          incoming().uploadedAt == request.time &&
+          get(/databases/$(database)/documents/dealer_verifications/$(appId)).data.ownerUid == request.auth.uid;
+      }
+    }
+
+    // --- VEHICLES & MODERATION ---
+    match /vehicles/{vehicleId} {
+      allow get: if isValidId(vehicleId) && (
+        existing().moderationStatus == 'APPROVED' ||
+        isAdmin() ||
+        (isSignedIn() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if existing().moderationStatus == 'APPROVED' ||
+        isAdmin() ||
+        (isSignedIn() && existing().ownerUid == request.auth.uid);
+
+      allow create: if isValidId(vehicleId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        isValidVehicle(incoming()) &&
+        incoming().id == vehicleId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (
+            incoming().ownerUid == request.auth.uid &&
+            exists(/databases/$(database)/documents/dealers/$(incoming().dealerId)) &&
+            get(/databases/$(database)/documents/dealers/$(incoming().dealerId)).data.verified == true &&
+            get(/databases/$(database)/documents/dealers/$(incoming().dealerId)).data.status == 'VERIFIED' &&
+            (
+              incoming().moderationStatus == 'PENDING_REVIEW' ||
+              (
+                exists(/databases/$(database)/documents/platform_settings/global) &&
+                get(/databases/$(database)/documents/platform_settings/global).data.requireListingApproval == false &&
+                incoming().moderationStatus == 'APPROVED'
+              )
+            )
+          )
+        );
+
+      allow update: if isValidId(vehicleId) &&
+        isSignedIn() &&
+        isValidVehicle(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          hasAdminPerm('moderate_vehicles') ||
+          (
+            isSignedIn() &&
+            existing().ownerUid == request.auth.uid &&
+            (
+              incoming().moderationStatus == existing().moderationStatus ||
+              (existing().moderationStatus == 'NEEDS_CORRECTION' && incoming().moderationStatus == 'PENDING_REVIEW')
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'priceNgn', 'negotiable', 'mileageKm', 'description', 'features',
+              'media', 'status', 'moderationStatus', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(vehicleId) && isSuperAdmin();
+    }
+
+    // --- BUYER-SUBMITTED UPLOADS MODERATION ---
+    match /buyer_uploads/{uploadId} {
+      allow get: if isValidId(uploadId) && (isAdmin() || (isSignedIn() && existing().uploaderUid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().uploaderUid == request.auth.uid);
+
+      allow create: if isValidId(uploadId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        isValidBuyerUpload(incoming()) &&
+        incoming().id == uploadId &&
+        incoming().uploaderUid == request.auth.uid &&
+        incoming().moderationStatus == 'PENDING' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(uploadId) &&
+        isSignedIn() &&
+        hasAdminPerm('moderate_uploads') &&
+        isValidBuyerUpload(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().uploaderUid == existing().uploaderUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'moderationStatus', 'moderationReason', 'moderatedByUid', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(uploadId) && isSuperAdmin();
+    }
+
+    // --- CHAT MONITORING & KARVO SUPPORT AGENT CONTROL ---
+    match /chats/{threadId} {
+      allow get: if isValidId(threadId) && (
+        isAgent() ||
+        (isSignedIn() && (existing().buyerUid == request.auth.uid || existing().dealerUid == request.auth.uid))
+      );
+      allow list: if isAgent() ||
+        (isSignedIn() && (existing().buyerUid == request.auth.uid || existing().dealerUid == request.auth.uid));
+
+      allow create: if isValidId(threadId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        isValidChat(incoming()) &&
+        incoming().id == threadId &&
+        incoming().buyerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(threadId) &&
+        isSignedIn() &&
+        isValidChat(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().buyerUid == existing().buyerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAgent() ||
+          (
+            isSignedIn() &&
+            (existing().buyerUid == request.auth.uid || existing().dealerUid == request.auth.uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessagePreview', 'unreadCount', 'dealerUnavailable', 'supportStatus', 'updatedAt'
+            ])
+          )
+        );
+
+      match /messages/{messageId} {
+        allow get: if isValidId(threadId) && isValidId(messageId) && (isAgent() || isChatParticipant(threadId));
+        allow list: if isValidId(threadId) && (isAgent() || isChatParticipant(threadId));
+
+        allow create: if isValidId(threadId) && isValidId(messageId) &&
+          isSignedIn() &&
+          isNotSuspended() &&
+          isValidChatMessage(incoming()) &&
+          incoming().id == messageId &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().timestamp == request.time && (
+            (isAgent() && incoming().senderRole in ['support_agent', 'super_admin_support'] && incoming().isKarvoSupport == true) ||
+            (isChatParticipant(threadId) && incoming().senderRole in ['buyer', 'dealer'] && incoming().isKarvoSupport == false)
+          );
+
+        allow update: if isValidId(threadId) && isValidId(messageId) &&
+          isSignedIn() &&
+          isValidChatMessage(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().senderUid == existing().senderUid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['offerStatus']) &&
+          (isAdmin() || isChatParticipant(threadId));
+      }
+    }
+
+    // --- CENTRAL OFFER & TRANSACTION OVERSIGHT ---
+    match /offers/{offerId} {
+      allow get: if isValidId(offerId) && (
+        isAdmin() ||
+        (isSignedIn() && (existing().buyerUid == request.auth.uid || existing().dealerUid == request.auth.uid))
+      );
+      allow list: if isAdmin() ||
+        (isSignedIn() && (existing().buyerUid == request.auth.uid || existing().dealerUid == request.auth.uid));
+
+      allow create: if isValidId(offerId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        isValidOffer(incoming()) &&
+        incoming().id == offerId &&
+        incoming().buyerUid == request.auth.uid &&
+        incoming().status == 'PENDING' &&
+        incoming().settlementState == 'negotiation_only' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(offerId) &&
+        isSignedIn() &&
+        isValidOffer(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().buyerUid == existing().buyerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().settlementState == 'negotiation_only' &&
+        incoming().updatedAt == request.time &&
+        existing().status == 'PENDING' &&
+        (
+          isSuperAdmin() ||
+          (isSignedIn() && existing().dealerUid == request.auth.uid)
+        ) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedAt', 'updatedAt']);
+    }
+
+    // --- ADMIN NOTIFICATIONS ---
+    match /admin_notifications/{notifId} {
+      allow get: if isValidId(notifId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(notifId) &&
+        isSignedIn() &&
+        isValidNotification(incoming()) &&
+        incoming().id == notifId &&
+        incoming().read == false &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(notifId) &&
+        isAdmin() &&
+        isValidNotification(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+    }
+
+    // --- IMMUTABLE AUDIT LOGS ---
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(logId) &&
+        isAgent() &&
+        isValidAuditLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // --- PLATFORM GOVERNANCE SETTINGS ---
+    match /platform_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow create, update: if isValidId(settingId) &&
+        isSuperAdmin() &&
+        isValidPlatformSettings(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // --- COMMUNITY FEED POSTS ---
+    match /community_posts/{postId} {
+      allow get: if isValidId(postId);
+      allow list: if true;
+      allow create: if isValidId(postId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        incoming().keys().hasAll(['id', 'authorUid', 'authorName', 'authorRole', 'category', 'title', 'body', 'likes', 'comments', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'id', 'authorUid', 'authorName', 'authorRole', 'dealerId', 'category',
+          'title', 'body', 'imageUrl', 'attachedListingId', 'likes', 'comments', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().id == postId &&
+        incoming().authorUid == request.auth.uid &&
+        incoming().authorName is string && incoming().authorName.size() >= 1 && incoming().authorName.size() <= 120 &&
+        incoming().authorRole in ['Verified Dealer', 'Buyer', 'Super Admin'] &&
+        incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 200 &&
+        incoming().body is string && incoming().body.size() >= 1 && incoming().body.size() <= 2500 &&
+        incoming().likes is int && incoming().likes >= 0 &&
+        incoming().comments is list &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (incoming().authorRole == 'Buyer' && !('attachedListingId' in incoming())) ||
+          (incoming().authorRole == 'Super Admin' && isSuperAdmin()) ||
+          (
+            incoming().authorRole == 'Verified Dealer' &&
+            'dealerId' in incoming() &&
+            exists(/databases/$(database)/documents/dealers/$(incoming().dealerId)) &&
+            get(/databases/$(database)/documents/dealers/$(incoming().dealerId)).data.verified == true &&
+            get(/databases/$(database)/documents/dealers/$(incoming().dealerId)).data.ownerUid == request.auth.uid
+          )
+        );
+      allow update: if isValidId(postId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        incoming().id == existing().id &&
+        incoming().authorUid == existing().authorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['likes', 'comments', 'updatedAt'])
+        );
+      allow delete: if isValidId(postId) && (
+        isSuperAdmin() ||
+        hasAdminPerm('moderate_uploads') ||
+        (isSignedIn() && existing().authorUid == request.auth.uid)
+      );
+    }
+
+    // --- LISTING REPORTS ---
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && (isAdmin() || (isSignedIn() && existing().reporterUid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().reporterUid == request.auth.uid);
+      allow create: if isValidId(reportId) &&
+        isSignedIn() &&
+        isNotSuspended() &&
+        incoming().keys().hasAll(['id', 'listingId', 'reporterUid', 'reason', 'details', 'status', 'createdAt']) &&
+        incoming().keys().hasOnly(['id', 'listingId', 'reporterUid', 'reason', 'details', 'status', 'createdAt']) &&
+        incoming().id == reportId &&
+        isValidId(incoming().listingId) &&
+        incoming().reporterUid == request.auth.uid &&
+        incoming().reason is string && incoming().reason.size() >= 1 && incoming().reason.size() <= 160 &&
+        incoming().details is string && incoming().details.size() <= 1000 &&
+        incoming().status == 'OPEN' &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(reportId) &&
+        isAdmin() &&
+        incoming().id == existing().id &&
+        incoming().listingId == existing().listingId &&
+        incoming().reporterUid == existing().reporterUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().status in ['OPEN', 'REVIEWED', 'RESOLVED', 'DISMISSED'] &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isValidId(reportId) && isSuperAdmin();
+    }
+  }
+}
