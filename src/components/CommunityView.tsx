@@ -64,6 +64,7 @@ export function CommunityView() {
     listings,
     dealers,
     watchedPostIds,
+    isSignedIn,
     accountUser,
     isSuperAdmin,
     isVerifiedSuperAdminAuthor,
@@ -139,7 +140,15 @@ export function CommunityView() {
   const safePage = Math.min(currentPage, totalPages);
   const paginatedPosts = visiblePosts.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
+  const requireCommunityAuth = (actionLabel: string) => {
+    if (isSignedIn && accountUser) return true;
+    showToast(`Please sign in to ${actionLabel}`);
+    openAuthModal('login');
+    return false;
+  };
+
   const handleOpenCreateModal = () => {
+    if (!requireCommunityAuth('create a community post')) return;
     setAuthorName(accountUser?.name ?? '');
     setCategory(isDealer ? 'Showroom Spotlight' : 'Car Culture');
     setAttachedListingId('');
@@ -162,6 +171,7 @@ export function CommunityView() {
 
   const handlePublishPost = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!requireCommunityAuth('publish a post')) return;
     const resolvedAuthor = (accountUser?.name ?? authorName).trim();
     if (!title.trim() || !body.trim() || !resolvedAuthor) return;
     createCommunityPost({
@@ -184,6 +194,7 @@ export function CommunityView() {
   };
 
   const handleDoubleLike = (post: CommunityPost) => {
+    if (!requireCommunityAuth('like community posts')) return;
     if (!post.likedByMe) {
       togglePostLike(post.id);
     }
@@ -195,9 +206,10 @@ export function CommunityView() {
 
   const handleInlineCommentSubmit = (e: React.FormEvent, postId: string) => {
     e.preventDefault();
+    if (!requireCommunityAuth('comment on posts')) return;
     const draft = (commentDrafts[postId] ?? '').trim();
     if (!draft) return;
-    addPostComment(postId, draft, accountUser?.name ?? 'Buyer');
+    addPostComment(postId, draft, accountUser?.name ?? 'KARVO Member');
     setCommentDrafts((prev) => ({ ...prev, [postId]: '' }));
   };
 
@@ -518,7 +530,10 @@ export function CommunityView() {
                       <div className="flex items-center gap-4">
                         <button
                           type="button"
-                          onClick={() => togglePostLike(post.id)}
+                          onClick={() => {
+                            if (!requireCommunityAuth('like community posts')) return;
+                            togglePostLike(post.id);
+                          }}
                           aria-label={post.likedByMe ? 'Unlike post' : 'Like post'}
                           className="text-slate-800 hover:text-rose-500 transition-colors cursor-pointer"
                         >
@@ -556,7 +571,10 @@ export function CommunityView() {
 
                       <button
                         type="button"
-                        onClick={() => togglePostSave(post.id)}
+                        onClick={() => {
+                          if (!requireCommunityAuth('save community posts')) return;
+                          togglePostSave(post.id);
+                        }}
                         aria-label={post.savedByMe ? 'Remove saved post' : 'Save post'}
                         className="text-slate-800 hover:text-[#1450E8] transition-colors cursor-pointer"
                       >

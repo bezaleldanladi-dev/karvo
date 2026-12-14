@@ -89,8 +89,8 @@ service cloud.firestore {
       return data.keys().hasAll(['uid', 'name', 'email', 'role', 'status', 'verified', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
           'uid', 'name', 'firstName', 'lastName', 'email', 'role', 'status', 'verified',
-          'dealerId', 'preferredLocations', 'preferredBudget', 'favouriteBrands',
-          'avatarUrl', 'twoFactorEnabled', 'createdAt', 'updatedAt'
+          'emailVerified', 'authProvider', 'dealerId', 'preferredLocations', 'preferredBudget',
+          'favouriteBrands', 'avatarUrl', 'twoFactorEnabled', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
@@ -98,11 +98,13 @@ service cloud.firestore {
         data.role in ['BUYER', 'DEALER', 'AGENT', 'ADMIN', 'SUPER_ADMIN'] &&
         data.status in ['active', 'suspended'] &&
         data.verified is bool &&
+        (!('emailVerified' in data) || data.emailVerified is bool) &&
+        (!('authProvider' in data) || (data.authProvider is string && data.authProvider.size() <= 60)) &&
         (!('dealerId' in data) || (data.dealerId is string && data.dealerId.size() <= 128)) &&
         (!('preferredLocations' in data) || (data.preferredLocations is list && data.preferredLocations.size() <= 10)) &&
         (!('preferredBudget' in data) || (data.preferredBudget is string && data.preferredBudget.size() <= 60)) &&
         (!('favouriteBrands' in data) || (data.favouriteBrands is list && data.favouriteBrands.size() <= 12)) &&
-        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 12000)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -407,6 +409,7 @@ service cloud.firestore {
         incoming().role in ['BUYER', 'DEALER'] &&
         incoming().status == 'active' &&
         incoming().verified == false &&
+        (!('emailVerified' in incoming()) || incoming().emailVerified == (request.auth.token.email_verified == true)) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
@@ -425,9 +428,11 @@ service cloud.firestore {
             ) &&
             incoming().status == existing().status &&
             incoming().verified == existing().verified &&
+            (!('emailVerified' in incoming()) || incoming().emailVerified == (request.auth.token.email_verified == true)) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'firstName', 'lastName', 'role', 'dealerId', 'preferredLocations',
-              'preferredBudget', 'favouriteBrands', 'avatarUrl', 'twoFactorEnabled', 'updatedAt'
+              'preferredBudget', 'favouriteBrands', 'avatarUrl', 'twoFactorEnabled',
+              'emailVerified', 'authProvider', 'updatedAt'
             ])
           ) ||
           // SUPER_ADMIN can manage all accounts and promote/demote other users, while root owner cannot be suspended or demoted
@@ -443,6 +448,11 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
         );
+
+      allow delete: if isValidId(userId) &&
+        isSignedIn() &&
+        existing().email.lower() != 'bezaleldnld@gmail.com' &&
+        (isOwner(userId) || isSuperAdmin());
     }
 
     // --- ADMIN, AGENT & SUPER_ADMIN RBAC ASSIGNMENTS (SUPER_ADMIN EXCLUSIVE) ---

@@ -29,6 +29,7 @@ export function CarDetail() {
   const {
     listings,
     selectedCarId,
+    isSignedIn,
     accountUser,
     setView,
     getDealerById,
@@ -39,6 +40,7 @@ export function CarDetail() {
     sendMessageOrOffer,
     setDashboardTab,
     openDealerProfile,
+    openAuthModal,
     reportListing,
     showToast,
   } = useMarketplace();
@@ -96,6 +98,14 @@ export function CarDetail() {
   };
 
   const handleOpenContact = (mode: 'message' | 'offer') => {
+    if (!isSignedIn || !accountUser) {
+      showToast('Please sign in to message verified dealers or submit an offer');
+      openAuthModal('login');
+      return;
+    }
+    if (!buyerName.trim() && accountUser.name) {
+      setBuyerName(accountUser.name);
+    }
     setContactMode(mode);
     if (mode === 'offer' && !offerAmount) {
       setOfferAmount(String(Math.round(car.priceNgn * 0.95)));
@@ -499,7 +509,14 @@ export function CarDetail() {
             <span>{dealer ? formatResponseTime(dealer.avgResponseMinutes) : 'Verified account'}</span>
             <button
               type="button"
-              onClick={() => setReportOpen(true)}
+              onClick={() => {
+                if (!isSignedIn || !accountUser) {
+                  showToast('Please sign in to report a listing');
+                  openAuthModal('login');
+                  return;
+                }
+                setReportOpen(true);
+              }}
               className="inline-flex items-center gap-1 text-slate-500 hover:text-rose-700 transition-colors cursor-pointer"
             >
               <Flag className="w-3.5 h-3.5" />

@@ -10,6 +10,7 @@ import {
 import { useMarketplace } from '../context/MarketplaceContext';
 import { formatMileage, formatNaira } from '../utils/formatters';
 import { VehicleVisual } from './VehicleVisual';
+import { VerificationBanner } from './VerificationBanner';
 import type { BodyType, FuelType, TransmissionType, VehicleMediaSlide } from '../types/marketplace';
 
 const FEATURE_OPTIONS = [
@@ -265,6 +266,7 @@ export function CreateListing() {
   if (dealerVerificationBlocked && currentDealer) {
     return (
       <main className="max-w-2xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-28 md:pb-20">
+        <VerificationBanner />
         <div className="bg-white border border-slate-200 rounded-2xl p-8 sm:p-10 text-center">
           <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-700 flex items-center justify-center mx-auto">
             <ShieldCheck className="w-6 h-6" />
@@ -311,6 +313,7 @@ export function CreateListing() {
 
   return (
     <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-28 md:pb-16">
+      <VerificationBanner />
       <div className="flex items-center justify-between gap-4 mb-6">
         <div>
           <button

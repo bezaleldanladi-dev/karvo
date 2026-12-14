@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Lock,
   LogOut,
+  Mail,
   Plus,
-  SquarePen,
+  RefreshCw,
   User,
 } from 'lucide-react';
 import { useMarketplace } from '../context/MarketplaceContext';
@@ -26,13 +28,57 @@ const BUDGET_OPTIONS = [
 ];
 const BRAND_OPTIONS = ['Mercedes-Benz', 'Toyota', 'Lexus', 'Honda', 'BMW', 'Ford', 'Hyundai'];
 
+function compressAvatarFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read image file'));
+    reader.onload = () => {
+      const src = typeof reader.result === 'string' ? reader.result : '';
+      if (!src) {
+        reject(new Error('Empty image data'));
+        return;
+      }
+      const img = new Image();
+      img.onerror = () => resolve(src.slice(0, 11500));
+      img.onload = () => {
+        const maxDim = 220;
+        const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(src.slice(0, 11500));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        let quality = 0.75;
+        let dataUrl = canvas.toDataURL('image/jpeg', quality);
+        while (dataUrl.length > 11500 && quality > 0.3) {
+          quality -= 0.15;
+          dataUrl = canvas.toDataURL('image/jpeg', quality);
+        }
+        resolve(dataUrl);
+      };
+      img.src = src;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export function ProfileSettings() {
   const {
     accountUser,
+    firebaseUser,
     isSuperAdmin,
     isSignedIn,
     setLoginModalOpen,
     updateAccountProfile,
+    resendVerificationEmail,
+    refreshEmailVerification,
+    changePassword,
     signOutDemo,
     deleteAccount,
     recordBuyerUpload,
@@ -68,7 +114,17 @@ export function ProfileSettings() {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [securityBusy, setSecurityBusy] = useState(false);
+  const [securityError, setSecurityError] = useState<string | null>(null);
+  const [securitySuccess, setSecuritySuccess] = useState<string | null>(null);
+
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyCooldown, setVerifyCooldown] = useState(0);
+
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deletePasswordConfirm, setDeletePasswordConfirm] = useState('');
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [openDropdown, setOpenDropdown] = useState<'locations' | 'brands' | null>(null);
   const dropdownRef = useRef<HTMLFormElement | null>(null);
@@ -110,6 +166,12 @@ export function ProfileSettings() {
     };
   }, []);
 
+  useEffect(() => {
+    if (verifyCooldown <= 0) return;
+    const timer = window.setTimeout(() => setVerifyCooldown((prev) => Math.max(0, prev - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [verifyCooldown]);
+
   if (!isSignedIn || !accountUser) {
     return (
       <main className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-16 text-center">
@@ -137,27 +199,52 @@ export function ProfileSettings() {
     );
   }
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const isPasswordAccount =
+    firebaseUser?.providerData?.some((p) => p.providerId === 'password') ||
+    accountUser.authProvider === 'password';
+  const isEmailVerified = Boolean(firebaseUser?.emailVerified ?? accountUser.emailVerified);
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        const resultUrl = reader.result;
-        setAvatarUrl(resultUrl);
-        if (accountUser?.role !== 'dealer') {
-          void recordBuyerUpload({
-            source: 'profile_photo',
-            title: `${accountUser?.name ?? 'Buyer'} Profile Photo`,
-            fileName: file.name,
-            fileType: file.type || 'image/jpeg',
-            fileUrl: resultUrl,
-          });
-        }
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file) return;
+    try {
+      const compressedUrl = await compressAvatarFile(file);
+      setAvatarUrl(compressedUrl);
+      if (accountUser?.role !== 'dealer') {
+        void recordBuyerUpload({
+          source: 'profile_photo',
+          title: `${accountUser?.name ?? 'Buyer'} Profile Photo`,
+          fileName: file.name,
+          fileType: 'image/jpeg',
+          fileUrl: compressedUrl,
+        });
+      }
+      showToast('Profile photo ready — click Save Changes to apply');
+    } catch {
+      showToast('Could not process selected photo');
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (verifyBusy || verifyCooldown > 0) return;
+    setVerifyBusy(true);
+    try {
+      const res = await resendVerificationEmail();
+      if (res.ok) setVerifyCooldown(60);
+    } finally {
+      setVerifyBusy(false);
+    }
+  };
+
+  const handleCheckVerification = async () => {
+    if (verifyBusy) return;
+    setVerifyBusy(true);
+    try {
+      await refreshEmailVerification();
+    } finally {
+      setVerifyBusy(false);
+    }
   };
 
   const toggleLocation = (city: string) => {
@@ -182,11 +269,10 @@ export function ProfileSettings() {
   const handleSaveAccount = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const combinedName = [firstName.trim(), lastName.trim()].filter(Boolean).join(' ');
-    updateAccountProfile({
+    void updateAccountProfile({
       name: combinedName || accountUser.name,
       firstName: firstName.trim(),
       lastName: lastName.trim(),
-      email: email.trim(),
       avatarUrl: avatarUrl || undefined,
       preferredLocations,
       preferredBudget,
@@ -195,19 +281,70 @@ export function ProfileSettings() {
   };
 
   const handleSaveNotifications = () => {
-    updateAccountProfile({ notifications });
+    void updateAccountProfile({ notifications });
   };
 
-  const handleSaveSecurity = (e: React.FormEvent) => {
+  const handleSaveSecurity = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPassword && newPassword !== confirmPassword) {
-      showToast('New passwords do not match');
+    setSecurityError(null);
+    setSecuritySuccess(null);
+
+    if (newPassword || confirmPassword) {
+      if (newPassword.length < 6) {
+        setSecurityError('New password must be at least 6 characters.');
+        return;
+      }
+      if (newPassword !== confirmPassword) {
+        setSecurityError('New passwords do not match.');
+        return;
+      }
+      if (isPasswordAccount && !currentPassword.trim()) {
+        setSecurityError('Please enter your current password to confirm this change.');
+        return;
+      }
+    }
+
+    setSecurityBusy(true);
+    try {
+      if (newPassword) {
+        const res = await changePassword({
+          currentPassword: currentPassword.trim() || undefined,
+          newPassword,
+        });
+        if (!res.ok) {
+          setSecurityError(res.error ?? 'Could not update password.');
+          return;
+        }
+        setSecuritySuccess('Password updated successfully.');
+      }
+
+      await updateAccountProfile({ twoFactorEnabled });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      if (!newPassword) {
+        setSecuritySuccess('Security preferences saved.');
+      }
+    } finally {
+      setSecurityBusy(false);
+    }
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    setDeleteError(null);
+    if (isPasswordAccount && !deletePasswordConfirm.trim()) {
+      setDeleteError('Please enter your password to confirm account deletion.');
       return;
     }
-    updateAccountProfile({ twoFactorEnabled });
-    setCurrentPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
+    setDeleteBusy(true);
+    try {
+      const res = await deleteAccount(deletePasswordConfirm.trim() || undefined);
+      if (!res.ok) {
+        setDeleteError(res.error ?? 'Could not delete account.');
+      }
+    } finally {
+      setDeleteBusy(false);
+    }
   };
 
   const navItems: { id: SettingsSection; title: string; subtitle: string }[] = [
@@ -404,21 +541,55 @@ export function ProfileSettings() {
                     </div>
                   </div>
 
-                  {/* Email */}
+                  {/* Email & Verification Status */}
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                      Email
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="emailaddress@gmail.com"
-                        className="w-full h-10 pl-3.5 pr-9 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#1450E8]"
-                      />
-                      <SquarePen className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label className="block text-xs font-medium text-slate-700">Email</label>
+                      {isEmailVerified ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Verified</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700">
+                          <Mail className="w-3.5 h-3.5" />
+                          <span>Verification pending</span>
+                        </span>
+                      )}
                     </div>
+                    <input
+                      type="email"
+                      value={email}
+                      readOnly
+                      className="w-full h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-base sm:text-xs text-slate-700 focus:outline-none cursor-not-allowed"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      Signed in via{' '}
+                      {isPasswordAccount ? 'Email & Password' : 'Google Authentication'}.
+                    </p>
+                    {!isEmailVerified && (
+                      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={verifyBusy || verifyCooldown > 0}
+                          onClick={handleResendVerification}
+                          className="h-8 px-3 rounded-lg bg-[#1450E8] hover:bg-[#1E40AF] disabled:opacity-60 text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          {verifyCooldown > 0
+                            ? `Resend in ${verifyCooldown}s`
+                            : 'Resend Verification Email'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={verifyBusy}
+                          onClick={handleCheckVerification}
+                          className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <RefreshCw className={`w-3 h-3 ${verifyBusy ? 'animate-spin' : ''}`} />
+                          <span>Refresh Status</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   {/* Preferred Location (Click-only multi-select up to 3) */}
@@ -685,51 +856,80 @@ export function ProfileSettings() {
                     </button>
                   </div>
 
-                  <div className="space-y-3.5 pt-2">
-                    <h3 className="text-xs font-semibold text-slate-900">Change Password</h3>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                        Current Password
-                      </label>
-                      <input
-                        type="password"
-                        value={currentPassword}
-                        onChange={(e) => setCurrentPassword(e.target.value)}
-                        placeholder="••••••••"
-                        className="w-full h-10 px-3.5 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-[#1450E8]"
-                      />
+                  {isPasswordAccount ? (
+                    <div className="space-y-3.5 pt-2">
+                      <h3 className="text-xs font-semibold text-slate-900">Change Password</h3>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                          Current Password
+                        </label>
+                        <input
+                          type="password"
+                          autoComplete="current-password"
+                          value={currentPassword}
+                          onChange={(e) => setCurrentPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full h-10 px-3.5 border border-slate-200 rounded-xl text-base sm:text-xs focus:outline-none focus:border-[#1450E8]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                          New Password
+                        </label>
+                        <input
+                          type="password"
+                          autoComplete="new-password"
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                          placeholder="Minimum 6 characters"
+                          className="w-full h-10 px-3.5 border border-slate-200 rounded-xl text-base sm:text-xs focus:outline-none focus:border-[#1450E8]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                          Confirm New Password
+                        </label>
+                        <input
+                          type="password"
+                          autoComplete="new-password"
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          placeholder="Repeat new password"
+                          className="w-full h-10 px-3.5 border border-slate-200 rounded-xl text-base sm:text-xs focus:outline-none focus:border-[#1450E8]"
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                        New Password
-                      </label>
-                      <input
-                        type="password"
-                        value={newPassword}
-                        onChange={(e) => setNewPassword(e.target.value)}
-                        placeholder="Minimum 8 characters"
-                        className="w-full h-10 px-3.5 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-[#1450E8]"
-                      />
+                  ) : (
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-600">
+                      Your account uses <strong>Google Sign-In</strong>. Password management is
+                      handled through your Google Account security settings.
                     </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                        Confirm New Password
-                      </label>
-                      <input
-                        type="password"
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        placeholder="Repeat new password"
-                        className="w-full h-10 px-3.5 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-[#1450E8]"
-                      />
-                    </div>
-                  </div>
+                  )}
+
+                  {securityError && (
+                    <p
+                      role="alert"
+                      className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5"
+                    >
+                      {securityError}
+                    </p>
+                  )}
+
+                  {securitySuccess && (
+                    <p
+                      role="status"
+                      className="text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5"
+                    >
+                      {securitySuccess}
+                    </p>
+                  )}
 
                   <button
                     type="submit"
-                    className="h-9 px-5 rounded-lg bg-[#1450E8] hover:bg-[#1E40AF] text-white text-xs font-semibold cursor-pointer"
+                    disabled={securityBusy}
+                    className="h-9 px-5 rounded-lg bg-[#1450E8] hover:bg-[#1E40AF] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
                   >
-                    Update Security Settings
+                    {securityBusy ? 'Saving...' : 'Update Security Settings'}
                   </button>
                 </form>
               </div>
@@ -764,7 +964,7 @@ export function ProfileSettings() {
                     </div>
                     <button
                       type="button"
-                      onClick={signOutDemo}
+                      onClick={() => void signOutDemo()}
                       className="h-9 px-4 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-auto"
                     >
                       <LogOut className="w-3.5 h-3.5" />
@@ -778,8 +978,8 @@ export function ProfileSettings() {
                       <div>
                         <h3 className="text-xs font-semibold text-rose-900">Delete Account</h3>
                         <p className="text-[11px] text-rose-700 mt-0.5 leading-relaxed">
-                          Permanently remove your profile preferences and saved shortlist from this
-                          session.
+                          Permanently delete your KARVO authentication credentials and user profile.
+                          This cannot be undone.
                         </p>
                       </div>
                     </div>
@@ -787,27 +987,65 @@ export function ProfileSettings() {
                     {!confirmDeleteOpen ? (
                       <button
                         type="button"
-                        onClick={() => setConfirmDeleteOpen(true)}
+                        onClick={() => {
+                          setDeleteError(null);
+                          setDeletePasswordConfirm('');
+                          setConfirmDeleteOpen(true);
+                        }}
                         className="h-9 px-4 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
                       >
                         Delete Account
                       </button>
                     ) : (
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={deleteAccount}
-                          className="h-9 px-4 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-semibold cursor-pointer"
-                        >
-                          Confirm Permanent Delete
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteOpen(false)}
-                          className="h-9 px-4 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-                        >
-                          Cancel
-                        </button>
+                      <div className="space-y-3 pt-1">
+                        {isPasswordAccount ? (
+                          <div>
+                            <label className="block text-[11px] font-medium text-rose-900 mb-1">
+                              Confirm with your current password
+                            </label>
+                            <input
+                              type="password"
+                              autoComplete="current-password"
+                              value={deletePasswordConfirm}
+                              onChange={(e) => setDeletePasswordConfirm(e.target.value)}
+                              placeholder="Enter your password"
+                              className="w-full h-9 px-3 bg-white border border-rose-200 rounded-lg text-base sm:text-xs text-slate-900 focus:outline-none focus:border-rose-500"
+                            />
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-rose-800">
+                            You will be asked to verify your Google session before deletion.
+                          </p>
+                        )}
+
+                        {deleteError && (
+                          <p role="alert" className="text-xs font-medium text-rose-700">
+                            {deleteError}
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={deleteBusy}
+                            onClick={() => void handleConfirmDeleteAccount()}
+                            className="h-9 px-4 rounded-lg bg-rose-700 hover:bg-rose-800 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            {deleteBusy ? 'Deleting...' : 'Confirm Permanent Delete'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deleteBusy}
+                            onClick={() => {
+                              setConfirmDeleteOpen(false);
+                              setDeleteError(null);
+                              setDeletePasswordConfirm('');
+                            }}
+                            className="h-9 px-4 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>

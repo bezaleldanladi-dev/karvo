@@ -1,19 +1,86 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, initializeFirestore } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
+import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
+import {
+  browserLocalPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  setPersistence,
+  type ActionCodeSettings,
+  type Auth,
+} from 'firebase/auth';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  type Firestore,
+} from 'firebase/firestore';
+import bundledFirebaseConfig from '../firebase-applet-config.json';
 
 export const SUPER_ADMIN_EMAIL = 'bezaleldnld@gmail.com';
+export const PRODUCTION_ORIGINS = ['https://karvo.org', 'https://www.karvo.org'];
 
-const app = initializeApp(firebaseConfig);
-export const db = initializeFirestore(
-  app,
-  { experimentalAutoDetectLongPolling: true },
-  firebaseConfig.firestoreDatabaseId
-);
-export const auth = getAuth(app);
+function readEnv(key: string): string {
+  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+  const val = env?.[key];
+  return typeof val === 'string' ? val.trim() : '';
+}
+
+const resolvedDatabaseId =
+  readEnv('VITE_FIREBASE_FIRESTORE_DATABASE_ID') || bundledFirebaseConfig.firestoreDatabaseId || '(default)';
+
+export const firebaseConfig = {
+  apiKey: readEnv('VITE_FIREBASE_API_KEY') || bundledFirebaseConfig.apiKey,
+  authDomain: readEnv('VITE_FIREBASE_AUTH_DOMAIN') || bundledFirebaseConfig.authDomain,
+  projectId: readEnv('VITE_FIREBASE_PROJECT_ID') || bundledFirebaseConfig.projectId,
+  storageBucket: readEnv('VITE_FIREBASE_STORAGE_BUCKET') || bundledFirebaseConfig.storageBucket,
+  messagingSenderId:
+    readEnv('VITE_FIREBASE_MESSAGING_SENDER_ID') || bundledFirebaseConfig.messagingSenderId,
+  appId: readEnv('VITE_FIREBASE_APP_ID') || bundledFirebaseConfig.appId,
+  measurementId: readEnv('VITE_FIREBASE_MEASUREMENT_ID') || bundledFirebaseConfig.measurementId || undefined,
+};
+
+export const firebaseDatabaseId = resolvedDatabaseId;
+
+// Single-initialization guard prevents duplicate Firebase app instances across reloads
+export const firebaseApp: FirebaseApp =
+  getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+
+let firestoreInstance: Firestore;
+try {
+  firestoreInstance = initializeFirestore(
+    firebaseApp,
+    { experimentalAutoDetectLongPolling: true },
+    resolvedDatabaseId
+  );
+} catch {
+  firestoreInstance = getFirestore(firebaseApp, resolvedDatabaseId);
+}
+
+export const db: Firestore = firestoreInstance;
+export const auth: Auth = getAuth(firebaseApp);
+auth.useDeviceLanguage();
+
+// Persist login sessions across page reloads & browser restarts by default
+void setPersistence(auth, browserLocalPersistence).catch(() => undefined);
+
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export function getAppOrigin(): string {
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return window.location.origin;
+  }
+  return readEnv('VITE_APP_URL') || 'https://karvo.org';
+}
+
+export function getActionCodeSettings(path = ''): ActionCodeSettings {
+  const origin = getAppOrigin().replace(/\/+$/, '');
+  const cleanPath = path ? (path.startsWith('/') ? path : `/${path}`) : '';
+  return {
+    url: `${origin}${cleanPath}`,
+    handleCodeInApp: true,
+  };
+}
 
 export enum OperationType {
   CREATE = 'create',

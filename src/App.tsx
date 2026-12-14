@@ -14,35 +14,57 @@ import { LoginModal } from './components/LoginModal';
 import { Marketplace } from './components/Marketplace';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { ProfileSettings } from './components/ProfileSettings';
+import { ProtectedRoute } from './components/ProtectedRoute';
 import { SiteFooter } from './components/SiteFooter';
 import { SuperAdminDashboard } from './components/SuperAdminDashboard';
+import { VerificationBanner } from './components/VerificationBanner';
 import { MarketplaceProvider, useMarketplace } from './context/MarketplaceContext';
 
 function AppShell() {
   const { view, toastMessage } = useMarketplace();
   const isControlCenter = view === 'super_admin';
+  const isAuthRoute = view === 'auth';
+  const hideChrome = isControlCenter || isAuthRoute;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
-      {!isControlCenter && <Header />}
+      {!hideChrome && <Header />}
+      {!hideChrome && <VerificationBanner />}
 
       <div className="flex-1">
         {view === 'landing' && <LandingPage />}
         {view === 'marketplace' && <Marketplace />}
         {view === 'detail' && <CarDetail />}
-        {view === 'create' && <CreateListing />}
-        {view === 'dashboard' && <Dashboard />}
+        {view === 'create' && (
+          <ProtectedRoute requireRole="dealer">
+            <CreateListing />
+          </ProtectedRoute>
+        )}
+        {view === 'dashboard' && (
+          <ProtectedRoute>
+            <Dashboard />
+          </ProtectedRoute>
+        )}
         {view === 'community' && <CommunityView />}
         {view === 'dealer' && <DealerProfile />}
         {view === 'buyer' && <BuyerProfile />}
-        {view === 'settings' && <ProfileSettings />}
-        {view === 'super_admin' && <SuperAdminDashboard />}
+        {view === 'settings' && (
+          <ProtectedRoute>
+            <ProfileSettings />
+          </ProtectedRoute>
+        )}
+        {view === 'super_admin' && (
+          <ProtectedRoute requireRole="staff">
+            <SuperAdminDashboard />
+          </ProtectedRoute>
+        )}
+        {view === 'auth' && <LoginModal asRoutePage />}
       </div>
 
-      {!isControlCenter && <SiteFooter />}
+      {!hideChrome && <SiteFooter />}
 
-      {!isControlCenter && <MobileBottomNav />}
-      <LoginModal />
+      {!hideChrome && <MobileBottomNav />}
+      {!isAuthRoute && <LoginModal />}
       <CommunityPostModal />
       <CompareModal />
 

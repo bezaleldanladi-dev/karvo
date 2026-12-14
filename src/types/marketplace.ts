@@ -8,7 +8,8 @@ export type AppView =
   | 'dealer'
   | 'buyer'
   | 'settings'
-  | 'super_admin';
+  | 'super_admin'
+  | 'auth';
 
 export type DashboardTab = 'saved' | 'listings' | 'messages' | 'verification';
 
@@ -310,6 +311,8 @@ export interface AccountProfile {
   accountStatus?: 'active' | 'suspended';
   adminPermissions?: AdminPermission[];
   isFirebaseAuth?: boolean;
+  emailVerified?: boolean;
+  authProvider?: string;
   verified: boolean;
   dealerId?: string;
   contact?: string;
@@ -323,6 +326,8 @@ export interface UserAccountRecord {
   role: SystemRole;
   status: 'active' | 'suspended';
   verified: boolean;
+  emailVerified?: boolean;
+  authProvider?: string;
   dealerId?: string;
   preferredLocations?: string[];
   preferredBudget?: string;

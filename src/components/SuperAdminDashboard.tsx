@@ -923,6 +923,22 @@ export function SuperAdminDashboard() {
                                 )}
                               </div>
                               <p className="text-[11px] font-mono text-zinc-500">{u.email}</p>
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                                    u.emailVerified
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                  }`}
+                                >
+                                  {u.emailVerified ? 'Email Verified' : 'Email Unverified'}
+                                </span>
+                                {u.authProvider && (
+                                  <span className="text-[10px] text-zinc-400">
+                                    via {u.authProvider === 'google.com' ? 'Google' : 'Email'}
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="px-4 py-3">
                               <div className="inline-flex items-center gap-1.5">

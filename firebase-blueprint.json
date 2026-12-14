@@ -11,9 +11,11 @@
         "role": { "type": "string", "enum": ["BUYER", "DEALER", "AGENT", "ADMIN", "SUPER_ADMIN"] },
         "status": { "type": "string", "enum": ["active", "suspended"] },
         "verified": { "type": "boolean" },
+        "emailVerified": { "type": "boolean" },
+        "authProvider": { "type": "string", "maxLength": 60 },
         "dealerId": { "type": "string", "maxLength": 128 },
         "preferredBudget": { "type": "string", "maxLength": 60 },
-        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "avatarUrl": { "type": "string", "maxLength": 12000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

@@ -58,6 +58,7 @@ export function Dashboard() {
     markDealerUnavailable,
     recordBuyerUpload,
     accountUser,
+    isSuperAdmin,
     setView,
   } = useMarketplace();
 
@@ -732,23 +733,25 @@ export function Dashboard() {
                       </span>
                     </button>
 
-                    <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg text-xs">
-                      <span className="px-2 text-slate-500">Reply as:</span>
-                      {(['dealer', 'buyer'] as const).map((role) => (
-                        <button
-                          key={role}
-                          type="button"
-                          onClick={() => setReplyAsRole(role)}
-                          className={`px-2.5 py-1 rounded-md font-medium capitalize cursor-pointer ${
-                            replyAsRole === role
-                              ? 'bg-white text-slate-900 shadow-xs'
-                              : 'text-slate-600'
-                          }`}
-                        >
-                          {role}
-                        </button>
-                      ))}
-                    </div>
+                    {isSuperAdmin && (
+                      <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg text-xs">
+                        <span className="px-2 text-slate-500">Reply as:</span>
+                        {(['dealer', 'buyer'] as const).map((role) => (
+                          <button
+                            key={role}
+                            type="button"
+                            onClick={() => setReplyAsRole(role)}
+                            className={`px-2.5 py-1 rounded-md font-medium capitalize cursor-pointer ${
+                              replyAsRole === role
+                                ? 'bg-white text-slate-900 shadow-xs'
+                                : 'text-slate-600'
+                            }`}
+                          >
+                            {role}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
 

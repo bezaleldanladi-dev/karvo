@@ -21,10 +21,13 @@ export function CommunityPostModal() {
     posts,
     listings,
     dealers,
+    isSignedIn,
+    accountUser,
     activeCommunityPostId,
     communityModalDealerScope,
     openCommunityPost,
     closeCommunityPost,
+    openAuthModal,
     togglePostLike,
     addPostComment,
     toggleCommentLike,
@@ -125,11 +128,20 @@ export function CommunityPostModal() {
     openCommunityPost(scopedPosts[nextIdx].id, communityModalDealerScope);
   };
 
+  const requireModalAuth = (actionLabel: string) => {
+    if (isSignedIn && accountUser) return true;
+    showToast(`Please sign in to ${actionLabel}`);
+    closeCommunityPost();
+    openAuthModal('login');
+    return false;
+  };
+
   const handleSendComment = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!requireModalAuth('comment on posts')) return;
     const trimmed = messageText.trim();
     if (!trimmed) return;
-    addPostComment(post.id, trimmed, 'You (Buyer)', replyingTo?.commentId);
+    addPostComment(post.id, trimmed, accountUser?.name ?? 'KARVO Member', replyingTo?.commentId);
     if (replyingTo) {
       setExpandedReplies((prev) => ({ ...prev, [replyingTo.commentId]: true }));
     }
@@ -246,7 +258,10 @@ export function CommunityPostModal() {
 
             <button
               type="button"
-              onClick={() => togglePostLike(post.id)}
+              onClick={() => {
+                if (!requireModalAuth('like posts')) return;
+                togglePostLike(post.id);
+              }}
               className="flex flex-col items-center gap-1 cursor-pointer group"
             >
               <span
@@ -500,7 +515,10 @@ export function CommunityPostModal() {
 
                           <button
                             type="button"
-                            onClick={() => toggleCommentLike(post.id, comment.id)}
+                            onClick={() => {
+                              if (!requireModalAuth('like comments')) return;
+                              toggleCommentLike(post.id, comment.id);
+                            }}
                             className={`inline-flex items-center gap-1 cursor-pointer ${
                               comment.likedByMe
                                 ? 'text-rose-600 font-medium'
@@ -629,7 +647,10 @@ export function CommunityPostModal() {
 
                                           <button
                                             type="button"
-                                            onClick={() => toggleCommentLike(post.id, reply.id)}
+                                            onClick={() => {
+                                              if (!requireModalAuth('like replies')) return;
+                                              toggleCommentLike(post.id, reply.id);
+                                            }}
                                             className={`inline-flex items-center gap-1 cursor-pointer ${
                                               reply.likedByMe
                                                 ? 'text-rose-600 font-medium'
@@ -693,8 +714,15 @@ export function CommunityPostModal() {
             </div>
           )}
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-full bg-amber-500 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
-              YO
+            <div className="w-8 h-8 rounded-full bg-slate-900 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+              {accountUser?.name
+                ? accountUser.name
+                    .split(' ')
+                    .slice(0, 2)
+                    .map((w) => w[0])
+                    .join('')
+                    .toUpperCase()
+                : 'KA'}
             </div>
             <input
               ref={inputRef}

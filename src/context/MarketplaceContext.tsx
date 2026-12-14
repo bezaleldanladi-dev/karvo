@@ -1,15 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  createUserWithEmailAndPassword,
-  onAuthStateChanged,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword,
-  signInWithPopup,
-  signOut,
-  updateProfile,
-  type User,
-} from 'firebase/auth';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -26,9 +16,24 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  applyEmailVerificationCode,
+  confirmResetPassword,
+  consumeGoogleRedirectResult,
+  deleteAuthenticatedUser,
+  loginWithEmail,
+  loginWithGoogle,
+  logoutUser,
+  mapFirebaseAuthError,
+  registerWithEmail,
+  reloadCurrentUser,
+  requestPasswordReset,
+  resendVerificationEmail as sendVerificationEmailService,
+  updateAccountPassword,
+  verifyResetCode,
+} from '../services/authService';
+import {
   auth,
   db,
-  googleProvider,
   handleFirestoreError,
   isOfflineFirestoreError,
   OperationType,
@@ -85,6 +90,8 @@ const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   updatedByUid: 'system',
 };
 
+export type AuthScreenMode = 'login' | 'signup' | 'forgot' | 'reset_confirm' | 'verify_email';
+
 interface PersistedState {
   listings: CarListing[];
   dealers?: DealerProfile[];
@@ -99,7 +106,6 @@ interface PersistedState {
   adminNotifications?: AdminNotification[];
   auditLogs?: AuditLogEntry[];
   platformSettings?: PlatformSettings;
-  accountUser?: AccountProfile | null;
 }
 
 interface MarketplaceContextValue {
@@ -113,17 +119,34 @@ interface MarketplaceContextValue {
   isAdminOrAbove: boolean;
   isStaff: boolean;
   hasPermission: (perm: AdminPermission) => boolean;
-  signInWithGoogle: (options?: { keepModalOpen?: boolean }) => Promise<User | null>;
+  authScreenMode: AuthScreenMode;
+  setAuthScreenMode: (mode: AuthScreenMode) => void;
+  resetOobCode: string | null;
+  resetEmailTarget: string | null;
+  clearPasswordResetState: () => void;
+  confirmPasswordResetAction: (newPassword: string) => Promise<{ ok: boolean; error?: string }>;
+  resendVerificationEmail: () => Promise<{ ok: boolean; error?: string }>;
+  refreshEmailVerification: () => Promise<boolean>;
+  changePassword: (params: {
+    currentPassword?: string;
+    newPassword: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  signInWithGoogle: (options?: {
+    keepModalOpen?: boolean;
+    rememberMe?: boolean;
+  }) => Promise<User | null>;
   signUpWithEmail: (params: {
     name: string;
     email: string;
     password: string;
     role: 'buyer' | 'dealer';
+    rememberMe?: boolean;
     dealerKyc?: DealerKycProfile;
   }) => Promise<{ ok: boolean; error?: string; verificationSent?: boolean }>;
   signInWithEmail: (
     email: string,
-    password: string
+    password: string,
+    rememberMe?: boolean
   ) => Promise<{ ok: boolean; error?: string }>;
   sendPasswordReset: (email: string) => Promise<{ ok: boolean; error?: string }>;
   completeDealerRegistration: (params: {
@@ -133,11 +156,11 @@ interface MarketplaceContextValue {
   }) => Promise<{ ok: boolean; error?: string }>;
   signOutDemo: () => Promise<void>;
   updateAccountProfile: (updates: Partial<AccountProfile>) => Promise<void>;
-  deleteAccount: () => Promise<void>;
+  deleteAccount: (currentPassword?: string) => Promise<{ ok: boolean; error?: string }>;
   loginModalOpen: boolean;
   setLoginModalOpen: (open: boolean) => void;
   authModalPreset: { mode: 'login' | 'signup'; role: 'buyer' | 'dealer' };
-  openAuthModal: (mode?: 'login' | 'signup', role?: 'buyer' | 'dealer') => void;
+  openAuthModal: (mode?: AuthScreenMode, role?: 'buyer' | 'dealer') => void;
   dashboardTab: DashboardTab;
   setDashboardTab: (tab: DashboardTab) => void;
   selectedCarId: string | null;
@@ -309,24 +332,6 @@ function loadInitialState(): PersistedState {
       const threadsList = Array.isArray(parsed.threads) ? parsed.threads : [];
       const postsList = Array.isArray(parsed.posts) ? parsed.posts : [];
 
-      let sanitizedAccount = parsed.accountUser ?? null;
-      if (sanitizedAccount) {
-        // Never trust cached elevated staff roles across reloads without live Firebase verification
-        if (
-          sanitizedAccount.systemRole === 'SUPER_ADMIN' ||
-          sanitizedAccount.systemRole === 'ADMIN' ||
-          sanitizedAccount.systemRole === 'AGENT' ||
-          sanitizedAccount.isFirebaseAuth
-        ) {
-          sanitizedAccount = null;
-        } else {
-          sanitizedAccount = {
-            ...sanitizedAccount,
-            systemRole: sanitizedAccount.role === 'dealer' ? 'DEALER' : 'BUYER',
-          };
-        }
-      }
-
       return {
         listings: normalizedListings,
         dealers: dealersList,
@@ -341,7 +346,6 @@ function loadInitialState(): PersistedState {
         adminNotifications: Array.isArray(parsed.adminNotifications) ? parsed.adminNotifications : [],
         auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
         platformSettings: parsed.platformSettings ?? DEFAULT_PLATFORM_SETTINGS,
-        accountUser: sanitizedAccount,
       };
     }
   } catch {
@@ -362,46 +366,110 @@ function loadInitialState(): PersistedState {
     adminNotifications: [],
     auditLogs: [],
     platformSettings: DEFAULT_PLATFORM_SETTINGS,
-    accountUser: null,
   };
 }
 
-function parseFirebaseAuthError(err: unknown): string {
-  const code =
-    typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code?: unknown }).code ?? '')
-      : '';
-  switch (code) {
-    case 'auth/operation-not-allowed':
-      return 'Email/Password authentication is not yet enabled in Firebase Console (Authentication → Sign-in method → Email/Password). Please use Google Sign-In above, or ask the KARVO project owner to enable Email/Password.';
-    case 'auth/email-already-in-use':
-      return 'An account with this email already exists. Please log in instead.';
-    case 'auth/invalid-email':
-      return 'Please enter a valid email address.';
-    case 'auth/weak-password':
-      return 'Password must be at least 6 characters long.';
-    case 'auth/user-not-found':
-    case 'auth/wrong-password':
-    case 'auth/invalid-credential':
-      return 'Incorrect email or password. Please check your credentials or use Google Sign-In.';
-    case 'auth/too-many-requests':
-      return 'Too many attempts. Please wait a moment and try again.';
-    case 'auth/network-request-failed':
-      return 'Network error reaching authentication service. Check your connection and try again.';
+interface ParsedRoute {
+  view: AppView;
+  authMode?: AuthScreenMode;
+  carId?: string;
+  dealerId?: string;
+  buyerName?: string;
+}
+
+function parseRouteFromLocation(): ParsedRoute {
+  if (typeof window === 'undefined') return { view: 'landing' };
+  const rawPath = window.location.pathname.replace(/\/+$/, '') || '/';
+  const lower = rawPath.toLowerCase();
+
+  if (lower === '/' || lower === '/home') return { view: 'landing' };
+  if (lower === '/marketplace') return { view: 'marketplace' };
+  if (lower === '/sell') return { view: 'create' };
+  if (lower === '/dashboard') return { view: 'dashboard' };
+  if (lower === '/community') return { view: 'community' };
+  if (lower === '/settings') return { view: 'settings' };
+  if (lower === '/admin') return { view: 'super_admin' };
+  if (lower === '/login') return { view: 'auth', authMode: 'login' };
+  if (lower === '/signup' || lower === '/register') return { view: 'auth', authMode: 'signup' };
+  if (lower === '/forgot-password') return { view: 'auth', authMode: 'forgot' };
+  if (lower === '/reset-password') return { view: 'auth', authMode: 'reset_confirm' };
+  if (lower === '/verify-email') return { view: 'auth', authMode: 'verify_email' };
+
+  if (lower.startsWith('/car/')) {
+    const id = decodeURIComponent(rawPath.slice(5));
+    if (id) return { view: 'detail', carId: id };
+  }
+  if (lower.startsWith('/dealer/')) {
+    const id = decodeURIComponent(rawPath.slice(8));
+    if (id) return { view: 'dealer', dealerId: id };
+  }
+  if (lower.startsWith('/buyer/')) {
+    const name = decodeURIComponent(rawPath.slice(7));
+    if (name) return { view: 'buyer', buyerName: name };
+  }
+  return { view: 'landing' };
+}
+
+function buildPathForState(params: {
+  view: AppView;
+  authMode?: AuthScreenMode;
+  carId?: string | null;
+  dealerId?: string | null;
+  buyerName?: string | null;
+}): string {
+  switch (params.view) {
+    case 'marketplace':
+      return '/marketplace';
+    case 'create':
+      return '/sell';
+    case 'dashboard':
+      return '/dashboard';
+    case 'community':
+      return '/community';
+    case 'settings':
+      return '/settings';
+    case 'super_admin':
+      return '/admin';
+    case 'detail':
+      return params.carId ? `/car/${encodeURIComponent(params.carId)}` : '/marketplace';
+    case 'dealer':
+      return params.dealerId ? `/dealer/${encodeURIComponent(params.dealerId)}` : '/marketplace';
+    case 'buyer':
+      return params.buyerName ? `/buyer/${encodeURIComponent(params.buyerName)}` : '/community';
+    case 'auth': {
+      switch (params.authMode) {
+        case 'signup':
+          return '/signup';
+        case 'forgot':
+          return '/forgot-password';
+        case 'reset_confirm':
+          return '/reset-password';
+        case 'verify_email':
+          return '/verify-email';
+        default:
+          return '/login';
+      }
+    }
     default:
-      return err instanceof Error ? err.message : 'Authentication failed. Please try again.';
+      return '/';
   }
 }
 
 export function MarketplaceProvider({ children }: { children: React.ReactNode }) {
   const initial = useMemo(() => loadInitialState(), []);
+  const initialRoute = useMemo(() => parseRouteFromLocation(), []);
 
   const signupInFlightRef = useRef<string | null>(null);
   const selfHealUidRef = useRef<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [view, setViewState] = useState<AppView>('landing');
-  const [accountUser, setAccountUser] = useState<AccountProfile | null>(initial.accountUser ?? null);
+  const [view, setViewState] = useState<AppView>(initialRoute.view);
+  const [authScreenMode, setAuthScreenModeState] = useState<AuthScreenMode>(
+    initialRoute.authMode ?? 'login'
+  );
+  const [resetOobCode, setResetOobCode] = useState<string | null>(null);
+  const [resetEmailTarget, setResetEmailTarget] = useState<string | null>(null);
+  const [accountUser, setAccountUser] = useState<AccountProfile | null>(null);
   const isSignedIn = accountUser !== null;
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [authModalPreset, setAuthModalPreset] = useState<{
@@ -409,11 +477,15 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     role: 'buyer' | 'dealer';
   }>({ mode: 'login', role: 'buyer' });
   const [dashboardTab, setDashboardTab] = useState<DashboardTab>('saved');
-  const [selectedCarId, setSelectedCarId] = useState<string | null>(initial.listings[0]?.id ?? null);
-  const [selectedDealerId, setSelectedDealerId] = useState<string | null>(
-    initial.dealers?.[0]?.id ?? null
+  const [selectedCarId, setSelectedCarId] = useState<string | null>(
+    initialRoute.carId ?? initial.listings[0]?.id ?? null
   );
-  const [selectedBuyerName, setSelectedBuyerName] = useState<string | null>(null);
+  const [selectedDealerId, setSelectedDealerId] = useState<string | null>(
+    initialRoute.dealerId ?? initial.dealers?.[0]?.id ?? null
+  );
+  const [selectedBuyerName, setSelectedBuyerName] = useState<string | null>(
+    initialRoute.buyerName ?? null
+  );
   const [listings, setListings] = useState<CarListing[]>(initial.listings);
   const [dealers, setDealers] = useState<DealerProfile[]>(initial.dealers ?? []);
   const [filters, setFilters] = useState<MarketplaceFilters>(DEFAULT_FILTERS);
@@ -515,15 +587,43 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     [isSuperAdmin, isAdminOrAbove, accountUser?.adminPermissions]
   );
 
+  const pushPath = useCallback(
+    (nextView: AppView, extra?: { authMode?: AuthScreenMode; carId?: string | null; dealerId?: string | null; buyerName?: string | null }) => {
+      if (typeof window === 'undefined') return;
+      const targetPath = buildPathForState({
+        view: nextView,
+        authMode: extra?.authMode ?? authScreenMode,
+        carId: extra?.carId ?? selectedCarId,
+        dealerId: extra?.dealerId ?? selectedDealerId,
+        buyerName: extra?.buyerName ?? selectedBuyerName,
+      });
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({ view: nextView }, '', targetPath);
+      }
+    },
+    [authScreenMode, selectedCarId, selectedDealerId, selectedBuyerName]
+  );
+
+  const setAuthScreenMode = useCallback(
+    (mode: AuthScreenMode) => {
+      setAuthScreenModeState(mode);
+      if (view === 'auth') {
+        pushPath('auth', { authMode: mode });
+      }
+    },
+    [view, pushPath]
+  );
+
   const setView = useCallback(
     (nextView: AppView) => {
-      if (nextView === 'super_admin' && !isStaff) {
+      if (nextView === 'super_admin' && authReady && isSignedIn && !isStaff) {
         setToastMessage('Unauthorized: Restricted to KARVO Super Admin & authorized staff');
         return;
       }
       setViewState(nextView);
+      pushPath(nextView);
     },
-    [isStaff]
+    [authReady, isSignedIn, isStaff, pushPath]
   );
 
   const showToast = (msg: string) => {
@@ -850,6 +950,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
               role: (data.role as SystemRole) ?? 'BUYER',
               status: data.status === 'suspended' ? 'suspended' : 'active',
               verified: Boolean(data.verified),
+              emailVerified: Boolean(data.emailVerified ?? data.verified),
+              authProvider: typeof data.authProvider === 'string' ? data.authProvider : undefined,
               dealerId: data.dealerId,
               preferredLocations: data.preferredLocations,
               preferredBudget: data.preferredBudget,
@@ -1065,10 +1167,26 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const ensureUserDocument = useCallback(
     async (user: User, roleOverride: 'BUYER' | 'DEALER' = 'BUYER'): Promise<Record<string, unknown> | null> => {
       const userRef = doc(db, 'users', user.uid);
+      const authProvider = user.providerData?.[0]?.providerId || 'password';
       const attempt = async (): Promise<Record<string, unknown> | null> => {
         const userSnap = await getDoc(userRef);
         if (userSnap.exists()) {
-          return userSnap.data();
+          const existingData = userSnap.data();
+          if (
+            Boolean(existingData.emailVerified) !== Boolean(user.emailVerified) ||
+            !existingData.authProvider
+          ) {
+            void updateDoc(userRef, {
+              emailVerified: Boolean(user.emailVerified),
+              authProvider,
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
+          return {
+            ...existingData,
+            emailVerified: Boolean(user.emailVerified),
+            authProvider: existingData.authProvider ?? authProvider,
+          };
         }
         const rawName = user.displayName || user.email?.split('@')[0] || 'KARVO User';
         const defaultName = rawName.trim() || 'KARVO User';
@@ -1081,10 +1199,12 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           role: roleOverride,
           status: 'active',
           verified: false,
+          emailVerified: Boolean(user.emailVerified),
+          authProvider,
           preferredLocations: ['Lagos', 'Abuja'],
           preferredBudget: '₦15M – ₦30M',
           favouriteBrands: ['Mercedes-Benz'],
-          ...(user.photoURL ? { avatarUrl: user.photoURL.slice(0, 500) } : {}),
+          ...(user.photoURL ? { avatarUrl: user.photoURL.slice(0, 12000) } : {}),
           twoFactorEnabled: true,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -1112,12 +1232,97 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     []
   );
 
+  // Handle Google Redirect sign-in completion, browser back/forward history, and Firebase Auth email links (?mode=...&oobCode=...)
+  useEffect(() => {
+    let active = true;
+
+    void consumeGoogleRedirectResult()
+      .then((redirectUser) => {
+        if (!active || !redirectUser) return;
+        setLoginModalOpen(false);
+        setToastMessage(`Signed in with Google as ${redirectUser.displayName || redirectUser.email}`);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setToastMessage(mapFirebaseAuthError(err));
+      });
+
+    if (typeof window !== 'undefined') {
+      const searchParams = new URLSearchParams(window.location.search);
+      const mode = searchParams.get('mode');
+      const oobCode = searchParams.get('oobCode');
+
+      if (mode === 'verifyEmail' && oobCode) {
+        void applyEmailVerificationCode(oobCode)
+          .then(async () => {
+            if (!active) return;
+            const current = auth.currentUser;
+            if (current) {
+              setAccountUser((prev) => (prev ? { ...prev, emailVerified: true } : prev));
+              await updateDoc(doc(db, 'users', current.uid), {
+                emailVerified: true,
+                updatedAt: serverTimestamp(),
+              }).catch(() => {});
+              setViewState('dashboard');
+              window.history.replaceState({}, '', '/dashboard');
+            } else {
+              setAuthScreenModeState('login');
+              setViewState('auth');
+              window.history.replaceState({}, '', '/login');
+            }
+            setToastMessage('Email address verified successfully!');
+          })
+          .catch((err) => {
+            if (!active) return;
+            setAuthScreenModeState('verify_email');
+            setViewState('auth');
+            setToastMessage(mapFirebaseAuthError(err, 'Verification link is invalid or expired.'));
+          });
+      } else if (mode === 'resetPassword' && oobCode) {
+        void verifyResetCode(oobCode)
+          .then((targetEmail) => {
+            if (!active) return;
+            setResetOobCode(oobCode);
+            setResetEmailTarget(targetEmail);
+            setAuthScreenModeState('reset_confirm');
+            setViewState('auth');
+            window.history.replaceState({}, '', '/reset-password');
+          })
+          .catch((err) => {
+            if (!active) return;
+            setAuthScreenModeState('forgot');
+            setViewState('auth');
+            setToastMessage(mapFirebaseAuthError(err, 'Password reset link is invalid or expired.'));
+          });
+      }
+
+      const handlePopState = () => {
+        const parsed = parseRouteFromLocation();
+        setViewState(parsed.view);
+        if (parsed.authMode) setAuthScreenModeState(parsed.authMode);
+        if (parsed.carId) setSelectedCarId(parsed.carId);
+        if (parsed.dealerId) setSelectedDealerId(parsed.dealerId);
+        if (parsed.buyerName) setSelectedBuyerName(parsed.buyerName);
+      };
+      window.addEventListener('popstate', handlePopState);
+      return () => {
+        active = false;
+        window.removeEventListener('popstate', handlePopState);
+      };
+    }
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Firebase Auth Subscription — verifies identity & server-authoritative role on every session
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       if (!user) {
         selfHealUidRef.current = null;
+        setAccountUser(null);
         setAuthReady(true);
         void loadPublicData();
         return;
@@ -1183,7 +1388,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           !isOwnerAccount && userDocData?.status === 'suspended' ? 'suspended' : 'active';
 
         if (accountStatus === 'suspended') {
-          await signOut(auth);
+          await logoutUser();
           setAccountUser(null);
           setViewState('landing');
           setToastMessage('This account is suspended. Contact KARVO Support.');
@@ -1201,6 +1406,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
             void updateDoc(doc(db, 'users', user.uid), {
               role: 'SUPER_ADMIN',
               verified: true,
+              emailVerified: true,
               updatedAt: serverTimestamp(),
             }).catch(() => {});
           }
@@ -1214,6 +1420,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         }
 
         const nameParts = displayName.split(' ');
+        const authProvider = user.providerData?.[0]?.providerId || 'password';
         const profile: AccountProfile = {
           uid: user.uid,
           name: displayName,
@@ -1236,6 +1443,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           accountStatus,
           adminPermissions: assignedRole?.permissions ?? [],
           isFirebaseAuth: true,
+          emailVerified: Boolean(user.emailVerified),
+          authProvider,
           verified:
             isOwnerAccount ||
             resolvedSystemRole === 'SUPER_ADMIN' ||
@@ -1333,7 +1542,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         }
         const data = snap.data();
         if (!isOwnerAccount && data.status === 'suspended') {
-          void signOut(auth);
+          void logoutUser();
           setAccountUser(null);
           setViewState('landing');
           setToastMessage('This account is suspended. Contact KARVO Support.');
@@ -1357,6 +1566,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
             name: nextName,
             firstName: String(data.firstName ?? parts[0] ?? nextName),
             lastName: String(data.lastName ?? parts.slice(1).join(' ')),
+            avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : prev.avatarUrl,
+            emailVerified: Boolean(firebaseUser.emailVerified || data.emailVerified),
             role: nextSystemRole === 'DEALER' ? 'dealer' : 'buyer',
             systemRole: nextSystemRole,
             verified: isElevatedStaff && prev.systemRole === 'SUPER_ADMIN' ? true : Boolean(data.verified ?? prev.verified),
@@ -1392,6 +1603,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
                 role: (data.role as SystemRole) ?? 'BUYER',
                 status: data.status === 'suspended' ? 'suspended' : 'active',
                 verified: Boolean(data.verified),
+                emailVerified: Boolean(data.emailVerified ?? data.verified),
+                authProvider: typeof data.authProvider === 'string' ? data.authProvider : undefined,
                 dealerId: data.dealerId,
                 preferredLocations: data.preferredLocations,
                 preferredBudget: data.preferredBudget,
@@ -1521,7 +1734,6 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         adminNotifications,
         auditLogs,
         platformSettings,
-        accountUser: accountUser?.isFirebaseAuth ? null : accountUser,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
@@ -1541,14 +1753,17 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     adminNotifications,
     auditLogs,
     platformSettings,
-    accountUser,
   ]);
 
   const openAuthModal = (
-    mode: 'login' | 'signup' = 'login',
+    mode: AuthScreenMode = 'login',
     role: 'buyer' | 'dealer' = 'buyer'
   ) => {
-    setAuthModalPreset({ mode, role });
+    setAuthScreenModeState(mode);
+    setAuthModalPreset({
+      mode: mode === 'signup' ? 'signup' : 'login',
+      role,
+    });
     setLoginModalOpen(true);
   };
 
@@ -1737,12 +1952,21 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   const signInWithGoogle = async (options?: {
     keepModalOpen?: boolean;
+    rememberMe?: boolean;
   }): Promise<User | null> => {
     try {
-      const result = await signInWithPopup(auth, googleProvider);
-      const user = result.user;
+      const outcome = await loginWithGoogle(options?.rememberMe ?? true);
+      if (outcome.status === 'redirecting') {
+        showToast('Redirecting to Google Sign-In...');
+        return null;
+      }
+      const user = outcome.user;
       if (!options?.keepModalOpen) {
         setLoginModalOpen(false);
+        if (view === 'auth') {
+          setViewState('dashboard');
+          pushPath('dashboard');
+        }
         if (user.emailVerified && user.email?.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()) {
           showToast('Signed in as KARVO Super Admin (Company Owner)');
         } else {
@@ -1753,8 +1977,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       }
       return user;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google Sign-In cancelled or blocked.';
-      showToast(msg);
+      showToast(mapFirebaseAuthError(err));
       return null;
     }
   };
@@ -1764,6 +1987,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     email,
     password,
     role,
+    rememberMe = true,
     dealerKyc,
   }) => {
     const cleanEmail = email.trim();
@@ -1771,9 +1995,12 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     signupInFlightRef.current = cleanEmail.toLowerCase();
 
     try {
-      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
-      const user = cred.user;
-      await updateProfile(user, { displayName: cleanName }).catch(() => {});
+      const user = await registerWithEmail({
+        name: cleanName,
+        email: cleanEmail,
+        password,
+        rememberMe,
+      });
 
       const parts = cleanName.split(' ');
       const firstName = parts[0] || cleanName;
@@ -1790,6 +2017,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         role: targetRole,
         status: 'active',
         verified: false,
+        emailVerified: Boolean(user.emailVerified),
+        authProvider: 'password',
         preferredLocations: dealerKyc ? [dealerKyc.city] : ['Lagos', 'Abuja'],
         preferredBudget: '₦15M – ₦30M',
         favouriteBrands: ['Mercedes-Benz'],
@@ -1824,14 +2053,6 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         }).catch(() => {});
       }
 
-      let verificationSent = false;
-      try {
-        await sendEmailVerification(user);
-        verificationSent = true;
-      } catch {
-        verificationSent = false;
-      }
-
       const profile: AccountProfile = {
         uid: user.uid,
         name: cleanName,
@@ -1853,6 +2074,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         accountStatus: 'active',
         adminPermissions: [],
         isFirebaseAuth: true,
+        emailVerified: Boolean(user.emailVerified),
+        authProvider: 'password',
         verified: false,
         dealerId: resolvedDealerId,
         contact: dealerKyc?.phone,
@@ -1861,37 +2084,123 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       setAccountUser(profile);
       setLoginModalOpen(false);
       setDashboardTab(role === 'dealer' ? 'verification' : 'saved');
+      if (view === 'auth') {
+        setViewState('dashboard');
+        pushPath('dashboard');
+      }
       showToast(
         role === 'dealer'
-          ? `Dealer KYC submitted for ${cleanName} (Pending Super Admin Review)`
-          : `Welcome, ${cleanName}! Account created.`
+          ? `Dealer KYC submitted for ${cleanName}. Please verify your email address.`
+          : `Welcome, ${cleanName}! Check your email for a verification link.`
       );
-      return { ok: true, verificationSent };
+      return { ok: true, verificationSent: true };
     } catch (err) {
-      return { ok: false, error: parseFirebaseAuthError(err) };
+      return { ok: false, error: mapFirebaseAuthError(err) };
     } finally {
       signupInFlightRef.current = null;
     }
   };
 
-  const signInWithEmail: MarketplaceContextValue['signInWithEmail'] = async (email, password) => {
+  const signInWithEmail: MarketplaceContextValue['signInWithEmail'] = async (
+    email,
+    password,
+    rememberMe = true
+  ) => {
     try {
-      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+      const user = await loginWithEmail({ email, password, rememberMe });
       setLoginModalOpen(false);
-      showToast(`Welcome back, ${cred.user.displayName || cred.user.email || 'Member'}`);
+      if (view === 'auth') {
+        setViewState('dashboard');
+        pushPath('dashboard');
+      }
+      showToast(`Welcome back, ${user.displayName || user.email || 'Member'}`);
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: parseFirebaseAuthError(err) };
+      return { ok: false, error: mapFirebaseAuthError(err) };
     }
   };
 
   const sendPasswordReset: MarketplaceContextValue['sendPasswordReset'] = async (email) => {
     try {
-      await sendPasswordResetEmail(auth, email.trim());
+      await requestPasswordReset(email);
       showToast(`Password reset link sent to ${email.trim()}`);
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: parseFirebaseAuthError(err) };
+      return { ok: false, error: mapFirebaseAuthError(err) };
+    }
+  };
+
+  const clearPasswordResetState = () => {
+    setResetOobCode(null);
+    setResetEmailTarget(null);
+  };
+
+  const confirmPasswordResetAction: MarketplaceContextValue['confirmPasswordResetAction'] = async (
+    newPassword
+  ) => {
+    if (!resetOobCode) {
+      return { ok: false, error: 'Missing password reset code. Request a new reset link.' };
+    }
+    try {
+      await confirmResetPassword(resetOobCode, newPassword);
+      setResetOobCode(null);
+      setResetEmailTarget(null);
+      setAuthScreenModeState('login');
+      pushPath('auth', { authMode: 'login' });
+      showToast('Password updated! You can now sign in with your new password.');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: mapFirebaseAuthError(err) };
+    }
+  };
+
+  const resendVerificationEmail: MarketplaceContextValue['resendVerificationEmail'] = async () => {
+    try {
+      await sendVerificationEmailService();
+      showToast(`Verification email sent to ${auth.currentUser?.email ?? 'your inbox'}`);
+      return { ok: true };
+    } catch (err) {
+      const message = mapFirebaseAuthError(err);
+      showToast(message);
+      return { ok: false, error: message };
+    }
+  };
+
+  const refreshEmailVerification: MarketplaceContextValue['refreshEmailVerification'] = async () => {
+    try {
+      const refreshed = await reloadCurrentUser();
+      if (!refreshed) return false;
+      const verifiedNow = Boolean(refreshed.emailVerified);
+      setFirebaseUser(refreshed);
+      setAccountUser((prev) => (prev ? { ...prev, emailVerified: verifiedNow } : prev));
+      if (verifiedNow) {
+        await updateDoc(doc(db, 'users', refreshed.uid), {
+          emailVerified: true,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+        showToast('Email verified! Full KARVO account access active.');
+      } else {
+        showToast('Not verified yet. Open the link in your inbox or check Spam.');
+      }
+      return verifiedNow;
+    } catch (err) {
+      showToast(mapFirebaseAuthError(err));
+      return false;
+    }
+  };
+
+  const changePassword: MarketplaceContextValue['changePassword'] = async ({
+    currentPassword,
+    newPassword,
+  }) => {
+    try {
+      await updateAccountPassword({ currentPassword, newPassword });
+      showToast('Your password has been updated.');
+      return { ok: true };
+    } catch (err) {
+      const message = mapFirebaseAuthError(err);
+      showToast(message);
+      return { ok: false, error: message };
     }
   };
 
@@ -1934,6 +2243,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           role: 'DEALER',
           status: 'active',
           verified: false,
+          emailVerified: Boolean(firebaseUser.emailVerified),
+          authProvider: firebaseUser.providerData?.[0]?.providerId || 'password',
           dealerId,
           preferredLocations: [dealerKyc.city],
           preferredBudget: '₦15M – ₦30M',
@@ -1962,7 +2273,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       showToast(`Dealer KYC submitted for ${cleanName} (Pending Super Admin Review)`);
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: parseFirebaseAuthError(err) };
+      return { ok: false, error: mapFirebaseAuthError(err) };
     }
   };
 
@@ -1979,14 +2290,13 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   const signOutDemo = async () => {
     try {
-      if (firebaseUser) {
-        await signOut(auth);
-      }
+      await logoutUser();
     } catch {
       // Ignore signOut error
     }
     setAccountUser(null);
     setViewState('landing');
+    pushPath('landing');
     showToast('Signed out');
   };
 
@@ -1996,6 +2306,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       role: _ignoredRole,
       systemRole: _ignoredSys,
       verified: _ignoredVerified,
+      emailVerified: _ignoredEmailVerified,
+      authProvider: _ignoredProvider,
       accountStatus: _ignoredStatus,
       adminPermissions: _ignoredPerms,
       uid: _ignoredUid,
@@ -2022,7 +2334,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
           ...(safeUpdates.favouriteBrands
             ? { favouriteBrands: safeUpdates.favouriteBrands.slice(0, 12) }
             : {}),
-          ...(safeUpdates.avatarUrl ? { avatarUrl: safeUpdates.avatarUrl.slice(0, 500) } : {}),
+          ...(safeUpdates.avatarUrl ? { avatarUrl: safeUpdates.avatarUrl.slice(0, 12000) } : {}),
           ...(safeUpdates.twoFactorEnabled !== undefined
             ? { twoFactorEnabled: safeUpdates.twoFactorEnabled }
             : {}),
@@ -2035,11 +2347,27 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     showToast('Profile settings saved');
   };
 
-  const deleteAccount = async () => {
-    await signOutDemo();
-    setSavedIds([]);
-    setSavedSearches([]);
-    showToast('Account session removed');
+  const deleteAccount: MarketplaceContextValue['deleteAccount'] = async (currentPassword) => {
+    const uid = firebaseUser?.uid;
+    if (!uid) {
+      await signOutDemo();
+      return { ok: true };
+    }
+    try {
+      await deleteAuthenticatedUser(currentPassword);
+      await deleteDoc(doc(db, 'users', uid)).catch(() => {});
+      setAccountUser(null);
+      setSavedIds([]);
+      setSavedSearches([]);
+      setViewState('landing');
+      pushPath('landing');
+      showToast('Your KARVO account has been permanently deleted');
+      return { ok: true };
+    } catch (err) {
+      const msg = mapFirebaseAuthError(err);
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
   };
 
   useEffect(() => {
@@ -2056,6 +2384,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       prev.map((item) => (item.id === carId ? { ...item, views: item.views + 1 } : item))
     );
     setViewState('detail');
+    pushPath('detail', { carId });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -2063,13 +2392,16 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     setActiveCommunityPostId(null);
     setSelectedDealerId(dealerId);
     setViewState('dealer');
+    pushPath('dealer', { dealerId });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const openBuyerProfile = (buyerName: string) => {
+    const clean = buyerName.trim() || 'Buyer';
     setActiveCommunityPostId(null);
-    setSelectedBuyerName(buyerName.trim() || 'Buyer');
+    setSelectedBuyerName(clean);
     setViewState('buyer');
+    pushPath('buyer', { buyerName: clean });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -2117,6 +2449,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const applySavedSearch = (search: SavedSearch) => {
     setFilters({ ...search.filters });
     setViewState('marketplace');
+    pushPath('marketplace');
     showToast(`Applied search: ${search.label}`);
   };
 
@@ -3885,6 +4218,15 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         isAdminOrAbove,
         isStaff,
         hasPermission,
+        authScreenMode,
+        setAuthScreenMode,
+        resetOobCode,
+        resetEmailTarget,
+        clearPasswordResetState,
+        confirmPasswordResetAction,
+        resendVerificationEmail,
+        refreshEmailVerification,
+        changePassword,
         signInWithGoogle,
         signUpWithEmail,
         signInWithEmail,

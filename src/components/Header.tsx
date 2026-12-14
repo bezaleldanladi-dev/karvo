@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Heart,
   LogOut,
+  Mail,
   MessageSquare,
   Settings,
   Shield,
@@ -23,13 +24,13 @@ export function Header() {
     threads,
     listings,
     isSignedIn,
+    firebaseUser,
     accountUser,
     isSuperAdmin,
     isAdminOrAbove,
     isStaff,
     adminNotifications,
     signOutDemo,
-    setLoginModalOpen,
     openAuthModal,
     setDashboardTab,
     setActiveThreadId,
@@ -296,11 +297,28 @@ export function Header() {
               <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
             </button>
 
-            {openMenu === 'account' && (
+              {openMenu === 'account' && (
               <div
                 role="menu"
-                className="absolute right-0 top-full mt-2 w-52 bg-white border border-slate-200 rounded-2xl shadow-[0_14px_38px_rgba(15,23,42,0.12)] py-2 z-50"
+                className="absolute right-0 top-full mt-2 w-56 bg-white border border-slate-200 rounded-2xl shadow-[0_14px_38px_rgba(15,23,42,0.12)] py-2 z-50"
               >
+                {firebaseUser && !firebaseUser.emailVerified && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setView('settings');
+                      setOpenMenu(null);
+                    }}
+                    className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100/80 cursor-pointer border-b border-amber-100 mb-1"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Mail className="w-4 h-4 text-amber-700" />
+                      <span>Verify Email</span>
+                    </span>
+                    <span className="w-2 h-2 rounded-full bg-amber-500" />
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"
@@ -417,7 +435,7 @@ export function Header() {
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={() => setLoginModalOpen(true)}
+              onClick={() => openAuthModal('login', 'buyer')}
               className="inline-flex items-center gap-1.5 px-2.5 sm:px-4 h-8 sm:h-9 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] sm:text-xs font-medium text-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Login
