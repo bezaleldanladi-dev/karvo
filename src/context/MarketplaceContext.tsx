@@ -288,6 +288,7 @@ interface MarketplaceContextValue {
   resolveSupportChat: (threadId: string) => Promise<void>;
   sendKarvoSupportReply: (threadId: string, text: string) => Promise<void>;
   toggleUserSuspension: (uid: string, nextStatus: 'active' | 'suspended') => Promise<void>;
+  deleteUserByAdmin: (uid: string) => Promise<void>;
   promoteUserToSuperAdmin: (target: { uid: string; email: string; name: string }) => Promise<void>;
   promoteUserByEmailToSuperAdmin: (email: string) => Promise<boolean>;
   revokeSuperAdminRole: (uid: string) => Promise<void>;
@@ -3788,6 +3789,66 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     showToast(`Account ${nextStatus === 'suspended' ? 'suspended' : 'reactivated'}`);
   };
 
+  const deleteUserByAdmin = async (uid: string) => {
+    if (!hasPermission('manage_users')) {
+      showToast('Permission denied: User management access required');
+      return;
+    }
+    if (uid === firebaseUser?.uid || uid === accountUser?.uid) {
+      showToast('You cannot delete your own active account from the admin directory');
+      return;
+    }
+
+    const target = userAccounts.find((u) => u.uid === uid);
+    if (!target) {
+      showToast('User account not found');
+      return;
+    }
+    if (target.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()) {
+      showToast('The primary Company Owner account cannot be deleted');
+      return;
+    }
+    if (!isSuperAdmin && (target.role === 'ADMIN' || target.role === 'AGENT' || target.role === 'SUPER_ADMIN')) {
+      showToast('Only Super Admin can delete staff or Super Admin accounts');
+      return;
+    }
+
+    if (firebaseUser) {
+      try {
+        await deleteDoc(doc(db, 'users', uid));
+        if (target.dealerId) {
+          await deleteDoc(doc(db, 'dealers', target.dealerId)).catch(() => {});
+        }
+        if (isSuperAdmin) {
+          await deleteDoc(doc(db, 'admin_roles', uid)).catch(() => {});
+          await deleteDoc(doc(db, 'super_admin_badges', uid)).catch(() => {});
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `users/${uid}`);
+        showToast('Unable to delete user from directory. Please try again.');
+        return;
+      }
+    }
+
+    setUserAccounts((prev) => prev.filter((u) => u.uid !== uid));
+    if (target.dealerId) {
+      const targetDealerId = target.dealerId;
+      setDealers((prev) => prev.filter((d) => d.id !== targetDealerId));
+    }
+    if (target.role === 'SUPER_ADMIN' || target.role === 'ADMIN' || target.role === 'AGENT') {
+      setAdminRoleAssignments((prev) => prev.filter((r) => r.uid !== uid));
+      setSuperAdminBadges((prev) => prev.filter((b) => b.uid !== uid));
+    }
+
+    await writeAuditLog({
+      action: 'USER_DELETED',
+      targetType: 'user',
+      targetId: uid,
+      summary: `Deleted ${target.role} account ${target.email || target.name || uid} from KARVO directory`,
+    });
+    showToast(`Deleted ${target.name} from user directory`);
+  };
+
   const promoteUserToSuperAdmin = async (target: {
     uid: string;
     email: string;
@@ -4316,6 +4377,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         resolveSupportChat,
         sendKarvoSupportReply,
         toggleUserSuspension,
+        deleteUserByAdmin,
         promoteUserToSuperAdmin,
         promoteUserByEmailToSuperAdmin,
         revokeSuperAdminRole,

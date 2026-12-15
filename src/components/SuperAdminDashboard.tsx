@@ -96,6 +96,7 @@ function StatusChip({ label, dark = false }: { label: string; dark?: boolean }) 
 export function SuperAdminDashboard() {
   const {
     authReady,
+    firebaseUser,
     accountUser,
     isSuperAdmin,
     isAdminOrAbove,
@@ -133,6 +134,7 @@ export function SuperAdminDashboard() {
     resolveSupportChat,
     sendKarvoSupportReply,
     toggleUserSuspension,
+    deleteUserByAdmin,
     promoteUserToSuperAdmin,
     promoteUserByEmailToSuperAdmin,
     revokeSuperAdminRole,
@@ -1043,6 +1045,30 @@ export function SuperAdminDashboard() {
                                   {u.status === 'suspended' ? 'Reactivate' : 'Suspend'}
                                 </button>
                               )}
+                              {!isRootOwner &&
+                                u.uid !== firebaseUser?.uid &&
+                                u.uid !== accountUser?.uid &&
+                                (isSuperAdmin ||
+                                  (hasPermission('manage_users') &&
+                                    (u.role === 'BUYER' || u.role === 'DEALER'))) && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setConfirmDialog({
+                                        title: `Delete ${u.name}?`,
+                                        description:
+                                          'Permanently removes this user profile from the KARVO user directory (and any linked dealer store or staff access).',
+                                        confirmLabel: 'Delete User',
+                                        onConfirm: () => deleteUserByAdmin(u.uid),
+                                      })
+                                    }
+                                    aria-label={`Delete ${u.name}`}
+                                    className="px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 text-red-700 hover:bg-red-600 hover:text-white hover:border-red-600 font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Delete</span>
+                                  </button>
+                                )}
                             </td>
                           </tr>
                         );
