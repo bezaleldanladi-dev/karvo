@@ -158,15 +158,49 @@ export function CommunityView() {
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showToast('Please select a valid image file (JPG, PNG, or WebP).');
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setSelectedImageUrl(reader.result);
+      const src = typeof reader.result === 'string' ? reader.result : '';
+      if (!src) return;
+      if (src.length <= 220000) {
+        setSelectedImageUrl(src);
+        return;
       }
+
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 1280;
+        const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          setSelectedImageUrl(src);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        let quality = 0.84;
+        let dataUrl = canvas.toDataURL('image/jpeg', quality);
+        while (dataUrl.length > 220000 && quality > 0.35) {
+          quality -= 0.12;
+          dataUrl = canvas.toDataURL('image/jpeg', quality);
+        }
+        setSelectedImageUrl(dataUrl);
+      };
+      img.onerror = () => setSelectedImageUrl(src);
+      img.src = src;
     };
     reader.readAsDataURL(file);
-    e.target.value = '';
   };
 
   const handlePublishPost = (e: React.FormEvent) => {

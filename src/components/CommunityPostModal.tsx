@@ -7,11 +7,10 @@ import {
   ChevronUp,
   Heart,
   MessageCircle,
-  Pause,
-  Play,
   Share2,
   X,
 } from 'lucide-react';
+import fallbackCarImg from '../assets/images/car_mercedes_c300_1796832336900.jpg';
 import { useMarketplace } from '../context/MarketplaceContext';
 import { formatNaira, formatRelativeDate } from '../utils/formatters';
 import { GoldenVerifiedBadge } from './GoldenVerifiedBadge';
@@ -38,7 +37,6 @@ export function CommunityPostModal() {
     isVerifiedSuperAdminAuthor,
   } = useMarketplace();
 
-  const [isPlaying, setIsPlaying] = useState(false);
   const [messageText, setMessageText] = useState('');
   const [replyingTo, setReplyingTo] = useState<{ commentId: string; authorName: string } | null>(
     null
@@ -60,7 +58,6 @@ export function CommunityPostModal() {
   const post = currentIdx >= 0 ? scopedPosts[currentIdx] : undefined;
 
   useEffect(() => {
-    setIsPlaying(false);
     setReplyingTo(null);
     setMessageText('');
   }, [activeCommunityPostId]);
@@ -114,8 +111,7 @@ export function CommunityPostModal() {
     : dealer
     ? `${dealer.city}, Nigeria`
     : post.category;
-  const mediaImage =
-    post.imageUrl ?? '/src/assets/images/car_mercedes_c300_1796832336900.jpg';
+  const mediaImage = post.imageUrl || fallbackCarImg;
 
   const totalCommentCount = post.comments.reduce(
     (sum, c) => sum + 1 + (c.replies?.length ?? 0),
@@ -173,37 +169,15 @@ export function CommunityPostModal() {
           onClick={(e) => e.stopPropagation()}
           className="flex items-center justify-center gap-3 sm:gap-5 max-w-full"
         >
-          {/* Dark Rounded Media Card */}
-          <div className="relative w-[290px] sm:w-[420px] lg:w-[460px] aspect-[4/4.2] rounded-3xl overflow-hidden bg-slate-950 shadow-2xl">
+          {/* Photo Card */}
+          <div className="relative w-[300px] sm:w-[440px] lg:w-[500px] aspect-[4/4.2] max-h-[82vh] rounded-3xl overflow-hidden bg-slate-950 shadow-2xl">
             <img
               src={mediaImage}
               alt={post.title}
               referrerPolicy="no-referrer"
-              className={`w-full h-full object-cover transition-transform duration-700 ${
-                isPlaying ? 'scale-105' : 'scale-100'
-              }`}
+              className="w-full h-full object-contain bg-slate-950"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/35 to-black/15" />
-
-            {isPlaying && (
-              <div className="absolute top-3 inset-x-4 h-1 rounded-full bg-white/25 overflow-hidden">
-                <div className="h-full w-2/3 bg-white rounded-full animate-pulse" />
-              </div>
-            )}
-
-            {/* Center Play / Showcase Button */}
-            <button
-              type="button"
-              onClick={() => setIsPlaying((prev) => !prev)}
-              aria-label={isPlaying ? 'Pause showcase' : 'Play showcase'}
-              className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-white/90 hover:bg-white text-slate-900 flex items-center justify-center shadow-xl transition-transform hover:scale-105 cursor-pointer"
-            >
-              {isPlaying ? (
-                <Pause className="w-5 h-5" fill="currentColor" />
-              ) : (
-                <Play className="w-5 h-5 ml-0.5" fill="currentColor" />
-              )}
-            </button>
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/90 via-black/45 to-transparent" />
 
             {/* Bottom Author & Caption Overlay */}
             <div className="absolute inset-x-0 bottom-0 p-4 sm:p-6 text-white">
